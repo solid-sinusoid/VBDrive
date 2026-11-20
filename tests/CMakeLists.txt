@@ -59,3 +59,4 @@ add_test(NAME cyphal_telemetry COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME synchronized_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/synchronized_control.py)
 add_test(NAME cyphal_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_lifecycle.py)
 add_test(NAME cyphal_subjects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_subjects.py)
+add_test(NAME servo_can_guard COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/servo_can_guard.py)

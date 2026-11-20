@@ -20,7 +20,6 @@
 #include <uavcan/si/unit/torque/Scalar_1_0.hpp>
 #include <uavcan/si/unit/voltage/Scalar_1_0.hpp>
 #include <voltbro/foc/command_2_0.hpp>
-#include <voltbro/foc/sync_2_0.hpp>
 #include <voltbro/foc/command_status_1_0.hpp>
 #include <voltbro/foc/Servo_1_0.hpp>
 #include <voltbro/foc/state_simple_1_0.hpp>
@@ -31,7 +30,6 @@ extern VBInverter motor_inverter;
 std::shared_ptr<CyphalInterface> get_interface();
 
 static constexpr CanardPortID FOC_COMMAND_PORT = 2300;
-static constexpr CanardPortID FOC_SYNC_PORT = 3809;
 static constexpr CanardPortID FOC_COMMAND_STATUS_PORT = 3810;
 static constexpr CanardPortID FOC_STATE_PORT = 3811;
 static constexpr CanardPortID SERVO_PORT = 3407;
@@ -166,48 +164,44 @@ public:
     }
 };
 
-class FOCSyncSub: public AbstractSubscription<voltbro_foc_sync_2_0> {
+class ServoSub: public AbstractSubscription<voltbro_foc_Servo_1_0> {
 public:
-    FOCSyncSub(InterfacePtr interface, CanardPortID port_id): AbstractSubscription<voltbro_foc_sync_2_0>(interface, port_id) {
-        sub.transfer_id_timeout_usec = 0U;
-    };
+    ServoSub(InterfacePtr interface, CanardPortID port_id): AbstractSubscription<voltbro_foc_Servo_1_0>(interface, port_id) {};
     void accept(CanardRxTransfer* transfer) override {
-        if (transfer->payload_size != voltbro_foc_sync_2_0_SERIALIZATION_BUFFER_SIZE_BYTES_) {
+        // Sealed Servo has six bytes plus its optional one-byte command index.
+        if (!transfer || transfer->payload_size < 6U || transfer->payload_size > 7U) {
             record_invalid_command();
             return;
         }
-        voltbro_foc_sync_2_0 msg{};
+        voltbro_foc_Servo_1_0 msg{};
         size_t size = transfer->payload_size;
-        if (voltbro_foc_sync_2_0_deserialize_(&msg, static_cast<const uint8_t*>(transfer->payload), &size) < 0) {
+        if (voltbro_foc_Servo_1_0_deserialize_(
+                &msg, static_cast<const uint8_t*>(transfer->payload), &size) < 0 ||
+            transfer->payload_size != 6U + msg.command_idx.count) {
             record_invalid_command();
             return;
         }
         handler(msg, transfer);
     }
-    void handler(const voltbro_foc_sync_2_0& msg, CanardRxTransfer* transfer) override {
-        if (!transfer || transfer->metadata.remote_node_id != 42 || !get_app_manager().is_app_running()) return;
-        const auto motor = get_motor();
-        if (!motor || motor->get_status() != VBDriveStatus::NOMINAL) return;
-        SyncResult result;
+    void handler(const voltbro_foc_Servo_1_0& msg, CanardRxTransfer* transfer) override {
+        if (!transfer || transfer->metadata.remote_node_id != 42) return;
+        VBDRIVE_PROFILE_HANDLER(servo_handler_timing);
+        bool accepted = false;
         CRITICAL_SECTION({
-            result = foc_cycle_sync.on_sync(msg.cycle_id, static_cast<SyncPhase>(msg.phase), transfer->timestamp_usec);
-            if (foc_cycle_sync.mode() == SyncMode::Immediate && result != SyncResult::Rejected) {
-                foc_cycle_sync.immediate_marker(msg.cycle_id, transfer->timestamp_usec);
+            const auto timer = immediate_timer_snapshot();
+            uint32_t receipt_tick = 0;
+            const auto motor = get_motor();
+            if (foc_cycle_sync.mode() == SyncMode::Immediate && !timer.wrap_pending &&
+                motor && motor->is_on() && get_interface()->received_after_tick(receipt_tick, true) &&
+                foc_cycle_sync.accepts_immediate_servo(timer.tick, receipt_tick)) {
+                accepted = apply_servo_command(
+                    msg.control_type, msg.set_point_value, msg.command_idx.count != 0,
+                    msg.command_idx.count ? msg.command_idx.elements[0] : 0);
+                // Shared Serial dispatch clears the cycle session; arm CAN's original deadline atomically.
+                if (accepted) foc_cycle_sync.start_immediate_watchdog(receipt_tick);
             }
         })
-        if (result == SyncResult::Rejected) record_invalid_command();
-    }
-};
-
-class ServoSub: public AbstractSubscription<voltbro_foc_Servo_1_0> {
-public:
-    ServoSub(InterfacePtr interface, CanardPortID port_id): AbstractSubscription<voltbro_foc_Servo_1_0>(interface, port_id) {};
-    void handler(const voltbro_foc_Servo_1_0& msg, CanardRxTransfer*) override {
-        VBDRIVE_PROFILE_HANDLER(servo_handler_timing);
-        if (!apply_servo_command(msg.control_type, msg.set_point_value, msg.command_idx.count != 0,
-                                 msg.command_idx.count ? msg.command_idx.elements[0] : 0)) {
-            record_invalid_command();
-        }
+        if (!accepted) record_invalid_command();
     }
 };
 
@@ -215,7 +209,6 @@ public:
 ReservedObject<NodeInfoReader> node_info_reader;
 ReservedObject<RegistersHandler<PARAMETER_CATALOG.size(), StaticRegisters<PARAMETER_CATALOG.size()>>> registers_handler;
 ReservedObject<FOCCommandSub> foc_command_sub;
-ReservedObject<FOCSyncSub> foc_sync_sub;
 ReservedObject<ServoSub> servo_sub;
 
 static void handle_parameter_register(
@@ -322,7 +315,6 @@ void setup_subscriptions() {
     );
 
     const auto node_id = get_app_manager().get_node_id();
-    foc_cycle_sync.set_mode(static_cast<SyncMode>(get_app_manager().get_committed_config().app.sync_mode));
     registers_handler.create(
         StaticRegisters<PARAMETER_CATALOG.size()>{PARAMETER_NAMES, handle_parameter_register},
         cyphal_interface
@@ -339,8 +331,6 @@ void setup_subscriptions() {
     node_info_reader->set_image_crc(firmware_crc64(
         reinterpret_cast<const uint8_t*>(0x08003000U), 0x0801F800U - 0x08003000U));
 
-    foc_cycle_sync.set_applied_retry_slot(node_id);
-    foc_sync_sub.create(cyphal_interface, FOC_SYNC_PORT);
     servo_sub.create(cyphal_interface, SERVO_PORT + node_id);
     foc_command_sub.create(cyphal_interface, FOC_COMMAND_PORT + node_id);
 
@@ -363,11 +353,5 @@ void setup_subscriptions() {
         node_info_reader->make_filter(node_id)
     ))
 
-    HAL_IMPORTANT(apply_filter(
-        3,
-        &hfdcan1,
-        foc_sync_sub->make_filter(node_id),
-        FDCAN_FILTER_TO_RXFIFO1
-    ))
-    HAL_IMPORTANT(apply_filter(4, &hfdcan1, servo_sub->make_filter(node_id)))
+    HAL_IMPORTANT(apply_filter(3, &hfdcan1, servo_sub->make_filter(node_id), FDCAN_FILTER_TO_RXFIFO1))
 }

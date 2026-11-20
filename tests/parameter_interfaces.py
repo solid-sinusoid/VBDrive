@@ -236,6 +236,8 @@ int main() {
         assert(dump.find("are all required params set: true")!=std::string::npos);
     }
     manager.set_state(CommandState::RUNNING);
+    assert(command("servo.version:?")=="servo.version:1\n\r");
+    assert(command("servo.version:2").find("Read-only")!=std::string::npos);
     assert(command("firmware_rev:?\r\n").find("4.0.0")!=std::string::npos);
     assert(command("name:?").find("name:vbdrive")==0);
     assert(command("device:?")=="device:vbdrive\n\r");
@@ -294,7 +296,8 @@ int main() {
         if (!d.is_persistent || d.id==ParameterId::MAX_TEMP || d.id==ParameterId::RESTART_TEMP) continue;
         ParameterValue before; assert(read_parameter(config,d.id,before));
         command("CONFIG");
-        const auto input=d.id==ParameterId::SERIAL_BAUD ? "9600" : d.type==ParameterType::INTEGER32 ? "-1" : "1";
+        const auto input=d.id==ParameterId::SYNC_MODE ? "0" :
+            d.id==ParameterId::SERIAL_BAUD ? "9600" : d.type==ParameterType::INTEGER32 ? "-1" : "1";
         const auto reply=command(std::string(d.name)+":"+input);
         assert(reply.starts_with(std::string(d.name)+":") && reply.ends_with(" OK\r\n"));
         command("EXIT");
@@ -379,13 +382,13 @@ int main() {
         if (d.type==ParameterType::REAL32) fill_register_real32(input,1);
         else if (d.type==ParameterType::INTEGER32) fill_register_integer32(input,1);
         else if (d.type==ParameterType::STRING) fill_register_string(input,"axis-01");
-        else fill_register_natural32(input,d.id==ParameterId::SERIAL_BAUD ? 9600 : 1);
+        else fill_register_natural32(input,d.id==ParameterId::SYNC_MODE ? 0 : d.id==ParameterId::SERIAL_BAUD ? 9600 : 1);
         auto out=access(d.name,input);
         assert(out._tag_==input._tag_);
         if(d.type==ParameterType::REAL32) assert(out.real32.value.elements[0]==1);
         else if(d.type==ParameterType::INTEGER32) assert(out.integer32.value.elements[0]==1);
         else if(d.type==ParameterType::STRING) assert(std::string_view(reinterpret_cast<char*>(out._string.value.elements),out._string.value.count)=="axis-01");
-        else assert(out.natural32.value.elements[0]==(d.id==ParameterId::SERIAL_BAUD ? 9600 : 1));
+        else assert(out.natural32.value.elements[0]==(d.id==ParameterId::SYNC_MODE ? 0 : d.id==ParameterId::SERIAL_BAUD ? 9600 : 1));
     }
     manager.persist_pending_config();
     DriveConfig named;
@@ -718,7 +721,7 @@ int main() {
     }
     command("is_on:0");
 
-    assert(PARAMETER_CATALOG.size()==60);
+    assert(PARAMETER_CATALOG.size()==61);
     assert(command("max_temp:?").find("363.149")!=std::string::npos ||
            command("max_temp:?").find("363.150")!=std::string::npos);
     device.inverter.stator=59;
@@ -802,10 +805,11 @@ int main() {
     }
     assert(access("sync.version")._tag_==REGISTER_NATURAL32_TAG);
     assert(access("sync.version").natural32.value.elements[0]==5);
-    assert(access("sync.mode").natural32.value.elements[0]==1);
+    assert(access("sync.mode").natural32.value.elements[0]==0);
     assert(command("is_on:1")=="is_on:1 OK\r\n");
-    fill_register_natural32(input,0);access("sync.mode",input);
-    assert(access("sync.mode").natural32.value.elements[0]==1);
+    fill_register_natural32(input,1);access("sync.mode",input);
+    assert(access("sync.mode").natural32.value.elements[0]==0);
+    fill_register_natural32(input,0);
     command("is_on:0");access("sync.mode",input);
     assert(access("sync.mode").natural32.value.elements[0]==0 && foc_cycle_sync.mode()==SyncMode::Immediate);
     manager.persist_pending_config();DriveConfig sync_disk;eeprom.read(&sync_disk,0);
@@ -814,11 +818,20 @@ int main() {
     fill_register_natural32(input,2);access("sync.mode",input);
     assert(access("sync.mode").natural32.value.elements[0]==0);
     fill_register_natural32(input,1);access("sync.mode",input);
+    assert(access("sync.mode").natural32.value.elements[0]==0);
+    auto& committed=manager.get_committed_config();
+    committed.app.sync_mode=1; // Model a previously saved legacy mode.
+    assert(!committed.are_required_params_set() && command("is_on:1").find("ERROR")!=std::string::npos);
+    assert(!device.on);
+    committed.app.sync_mode=0;
+    auto stage=[](uint16_t cycle) {
+        ++TIM2->CNT;
+        assert(foc_cycle_sync.stage(CycleCommand{.cycle_id=cycle},true,1000,TIM2->CNT)==StageResult::Staged);
+    };
     // Real controller transitions must discard staged motion but retain thermal recovery policy.
     for(unsigned transition=0;transition<3;++transition) {
         command("is_on:1");
-        foc_cycle_sync.stage(CycleCommand{.cycle_id=100},true,1000);
-        foc_cycle_sync.on_sync(100,SyncPhase::Run,1000);
+        stage(100);
         if(transition==0) command("is_on:0");
         if(transition==1) {command("CONFIG");command("EXIT");}
         if(transition==2) {
@@ -827,35 +840,24 @@ int main() {
         }
         assert(!foc_cycle_sync.consume_armed(1025));
     }
-    foc_cycle_sync.stage(CycleCommand{.cycle_id=101},true,1000);
-    foc_cycle_sync.on_sync(101,SyncPhase::Run,1000);
+    stage(101);
     assert(apply_servo_command(0,.25f,false,0));
     assert(!foc_cycle_sync.consume_armed(1025));
-    foc_cycle_sync.stage(CycleCommand{.cycle_id=102},true,1000);
-    foc_cycle_sync.on_sync(102,SyncPhase::Run,1000);
+    stage(102);
     assert(apply_mit_command({.torque=.1f}));
     assert(!foc_cycle_sync.consume_armed(1025));
     command("is_on:0");
-    // A RUN received while OFF must not survive explicit neutral enable.
-    foc_cycle_sync.stage(CycleCommand{.cycle_id=199},true,1000);
-    foc_cycle_sync.on_sync(199,SyncPhase::Run,1000);
+    // A stale staged command must not survive neutral enable.
+    stage(199);
     command("is_on:1");
     assert(!foc_cycle_sync.consume_armed(1025));
-    foc_cycle_sync.stage(CycleCommand{.cycle_id=200},true,1000);
-    foc_cycle_sync.on_sync(200,SyncPhase::Run,1000);
+    stage(200);
     command("is_on:1");assert(foc_cycle_sync.consume_armed(1025));
-    command("is_on:0");
-    command("is_on:1");
-    const auto disable_count=motor_disable_diagnostics.count();
-    foc_cycle_sync.on_sync(101,SyncPhase::Run,1000);
-    test_millis=51;service_foc_watchdog();
-    assert(!device.on && motor_disable_diagnostics.reason()==MotorDisableReason::SyncWatchdog);
-    assert(motor_disable_diagnostics.count()==disable_count+1);
     command("is_on:1");
     temperature_hook=[](){get_app_manager().set_motor_enabled(false,MotorDisableReason::InvalidFocPoint);};
     manager.service_temperature();
     assert(!device.on); // An IRQ disable during ADC sampling is not a thermal trip to auto-recover.
-    puts("PASS: 60 shared registers, sync mode persistence/OFF gate, session reset, thermal recovery, Serial/Cyphal isolation");
+    puts("PASS: shared registers, Immediate-only configuration, session reset, thermal recovery, Serial/Cyphal isolation");
 }
 '''
 
@@ -884,14 +886,10 @@ bool do_calibrate() {++calibrations; return true;}
 void reboot_to_bootloader(){++boots;}
 #include "foc_cycle_sync.cpp"
 #include "disable_diagnostics.hpp"
-FocCycleSync foc_cycle_sync{SyncMode::Synchronized};
+FocCycleSync foc_cycle_sync{SyncMode::Immediate};
 MotorDisableDiagnostics motor_disable_diagnostics;
 uint32_t read_fdcan_diagnostics(){return 0;}
 uint32_t read_fdcan_rx_fifo_diagnostics(){return 0;}
-uint64_t micros_64(){return uint64_t(test_millis)*1000;}
-bool _is_cyphal_on=false;
-void publish_foc_statuses(){}
-void publish_command_status(const CommandStatus&){}
 void reset_foc_cycle_session(){CRITICAL_SECTION({foc_cycle_sync.reset_session();})}
 struct {uint32_t CNT=0;} immediate_timer;
 auto* TIM2=&immediate_timer;
@@ -904,7 +902,6 @@ void create_motor(VBDriveConfig&) {device.on=false;}
 void apply_calibration() {}
 '''
     app = (ROOT / 'App/app.cpp').read_text()
-    source += app[app.index('void service_foc_watchdog('):app.index('VBDrive* get_motor()')]
     begin = app.index('    setup_cordic();', app.index('void app()'))
     startup = app[begin:app.index('    // Warm up', begin)]
     source += ('\nvoid run_motor_startup(){auto& app_manager=get_app_manager();'

@@ -105,6 +105,8 @@ unsigned HAL_GetTick() { return 100; }
 #define __HAL_TIM_MOE_ENABLE(timer) bridge_enabled=true
 struct VBDrive : FOC {
     bool _is_on=false, bridge_enabled=false;
+    uint32_t stop_generation=0;
+    struct Sensor { bool healthy() const { return true; } } encoder, inductive_sensor;
     VBDriveStatus thermal_status=VBDriveStatus::NOMINAL;
     void update_thermal_protection() {}
     unsigned bootstrap_charge_deadline_ms=0, bootstrap_charge_time_ms=2;
@@ -122,6 +124,7 @@ struct VBDrive : FOC {
 vbdrive = (BASE / "vbdrive/vbdrive.hpp").read_text()
 source += function(vbdrive, "HAL_StatusTypeDef stop() override")
 source += function(vbdrive, "HAL_StatusTypeDef start() override")
+source += function(vbdrive, "HAL_StatusTypeDef start_guarded(")
 source += function((BASE / "bldc.cpp").read_text(), "HAL_StatusTypeDef BLDCController::set_state(bool state)").replace("BLDCController::", "")
 source += "};\n"
 source += r'''
@@ -694,6 +697,8 @@ int main() {
     }
     enabled.set_state(true);
     enabled.gate_driver.wake_status=1;
+    assert(enabled.start()==HAL_OK && enabled._is_on && enabled.bridge_enabled);
+    enabled.set_state(false);
     assert(enabled.start()==1 && !enabled._is_on && !enabled.bridge_enabled);
     enabled.gate_driver.wake_status=0;enabled.gate_driver.clear_status=1;
     assert(enabled.start()==1 && !enabled._is_on && !enabled.bridge_enabled);

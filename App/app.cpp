@@ -104,31 +104,11 @@ VBInverter motor_inverter(&hadc1, &hadc2);
 alignas(4) static CalibrationData calibration_data;  // avoid stack overflow and misalignment issues for I2C EEPROM
 static std::aligned_storage_t<sizeof(VBDrive), alignof(VBDrive)> motor_storage;
 static VBDrive* motor = nullptr;
-FocCycleSync foc_cycle_sync{SyncMode::Synchronized};
+FocCycleSync foc_cycle_sync{SyncMode::Immediate};
 MotorDisableDiagnostics motor_disable_diagnostics;
 
 void reset_foc_cycle_session() {
     CRITICAL_SECTION({ foc_cycle_sync.reset_session(); })
-}
-
-void service_foc_watchdog() {
-    WatchdogAction action;
-    std::optional<CommandStatus> timeout;
-    CRITICAL_SECTION({
-        action = foc_cycle_sync.poll_watchdog(micros_64());
-        if (action == WatchdogAction::Disable) {
-            for (unsigned count = 0; count < 8; ++count) {
-                const auto status = foc_cycle_sync.pop_status();
-                if (!status) break;
-                if (status->status == StatusCode::Timeout) timeout = status;
-            }
-            // Stop before releasing IRQs: an already armed command must not
-            // run between watchdog expiry and disabling the bridge.
-            get_app_manager().set_motor_enabled(false, MotorDisableReason::SyncWatchdog);
-        }
-    })
-    // OFF clears the session; emit its saved timeout only after the bridge is stopped.
-    if (timeout && _is_cyphal_on) publish_command_status(*timeout);
 }
 
 VBDrive* get_motor() {
@@ -395,7 +375,9 @@ extern "C" __attribute__((hot, optimize("O3"))) void main_callback() {
     // Service operations pause motor updates while thread mode changes hardware/config.
     if (app_manager.is_app_running() && !serial_deferred) {
         if (auto motor = get_motor()) {
-            if (const auto applied = foc_cycle_sync.consume_armed(micros_64())) {
+            // Servo applies directly; only an armed Command 2.0 needs an IRQ timestamp.
+            if (const auto applied = foc_cycle_sync.has_armed_command()
+                    ? foc_cycle_sync.consume_armed(micros_64()) : std::nullopt) {
                 const auto& target = applied->command.target;
                 bool accepted = motor->get_status() == VBDriveStatus::NOMINAL;
                 if (applied->phase == SyncPhase::Run) {

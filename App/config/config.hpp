@@ -81,7 +81,8 @@ enum class ParameterId : uint8_t {
     SYNC_RUN_STATUS_PROGRESS,
     SYNC_COMMAND_PROGRESS,
     SYNC_STAGED_STATUS_PROGRESS,
-    SYNC_STATUS_QUEUE_PROGRESS
+    SYNC_STATUS_QUEUE_PROGRESS,
+    SERVO_VERSION
 };
 
 using ParameterValue = std::variant<uint32_t, int32_t, float, bool, std::string_view>;
@@ -104,7 +105,7 @@ enum class ParameterWriteResult : uint8_t {
     UNAVAILABLE
 };
 
-inline constexpr std::array<ParameterDefinition, 60> PARAMETER_CATALOG{{
+inline constexpr std::array<ParameterDefinition, 61> PARAMETER_CATALOG{{
     {ParameterId::GEAR,          "gear",          ParameterType::NATURAL32, true,  true, ParameterValue{uint32_t{36}}},
     {ParameterId::MAX_I,         "max_i",         ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
     {ParameterId::MAX_SPD,       "max_spd",       ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
@@ -155,7 +156,7 @@ inline constexpr std::array<ParameterDefinition, 60> PARAMETER_CATALOG{{
     {ParameterId::VELOCITY_PLANNING_TOLERANCE, "velocity_planning_tolerance", ParameterType::REAL32, true, true, ParameterValue{float{0.5f}}},
     {ParameterId::MAX_TEMP, "max_temp", ParameterType::REAL32, true, true, ParameterValue{DEFAULT_MAX_STATOR_TEMPERATURE_K}},
     {ParameterId::RESTART_TEMP, "restart_temp", ParameterType::REAL32, true, true, ParameterValue{DEFAULT_RESTART_STATOR_TEMPERATURE_K}},
-    {ParameterId::SYNC_MODE, "sync.mode", ParameterType::NATURAL32, true, true, ParameterValue{uint32_t{1}}},
+    {ParameterId::SYNC_MODE, "sync.mode", ParameterType::NATURAL32, true, true, ParameterValue{uint32_t{0}}},
     {ParameterId::SYNC_VERSION, "sync.version", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::DIAG_DISABLE, "diag.disable", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::DIAG_CAN, "diag.can", ParameterType::NATURAL32, false, false, std::nullopt},
@@ -165,6 +166,7 @@ inline constexpr std::array<ParameterDefinition, 60> PARAMETER_CATALOG{{
     {ParameterId::SYNC_COMMAND_PROGRESS, "sync.diag.command_progress", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::SYNC_STAGED_STATUS_PROGRESS, "sync.diag.staged_status_progress", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::SYNC_STATUS_QUEUE_PROGRESS, "sync.diag.status_queue_progress", ParameterType::NATURAL32, false, false, std::nullopt},
+    {ParameterId::SERVO_VERSION, "servo.version", ParameterType::NATURAL32, false, false, std::nullopt},
 }};
 
 consteval bool parameter_catalog_is_valid() {

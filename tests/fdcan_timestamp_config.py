@@ -25,6 +25,13 @@ source = r'''
 #define FDCAN_TX_FIFO_OPERATION 0
 #define FDCAN_TIMESTAMP_PRESC_16 15
 #define FDCAN_TIMESTAMP_INTERNAL 1
+#define FDCAN_TIMESTAMP_EXTERNAL 2
+constexpr uint32_t TIM_EGR_UG=1,TIM_CR1_CEN=1;
+bool tim3_clock=false;
+void __HAL_RCC_TIM3_CLK_ENABLE(){tim3_clock=true;}
+struct Timer {uint32_t PSC=0,ARR=0,EGR=0,CR1=0;};
+[[maybe_unused]] Timer tim2{15999},tim3;
+[[maybe_unused]] Timer *TIM2=&tim2,*TIM3=&tim3;
 struct FDCAN_HandleTypeDef {
     void* Instance; struct { unsigned ClockDivider,FrameFormat,Mode,AutoRetransmission,
     TransmitPause,ProtocolException,NominalSyncJumpWidth,NominalTimeSeg1,NominalTimeSeg2,
@@ -39,10 +46,22 @@ int voltbro_can_data_prescaler(int){return 1;}
 int configured=-1,enabled=-1;
 int HAL_FDCAN_Init(FDCAN_HandleTypeDef*){return HAL_OK;}
 int HAL_FDCAN_ConfigTimestampCounter(FDCAN_HandleTypeDef*,int p){configured=p;return HAL_OK;}
-int HAL_FDCAN_EnableTimestampCounter(FDCAN_HandleTypeDef*,int p){enabled=p;return HAL_OK;}
+int HAL_FDCAN_EnableTimestampCounter(FDCAN_HandleTypeDef*,int p){
+    enabled=p;
+    if(p==FDCAN_TIMESTAMP_EXTERNAL){
+        assert(tim3_clock && tim3.PSC==15999 && tim3.ARR==UINT16_MAX &&
+               (tim3.EGR&TIM_EGR_UG) && (tim3.CR1&TIM_CR1_CEN));
+    }
+    return HAL_OK;
+}
 void Error_Handler(){assert(false);}
 ''' + text[start:end] + r'''
-int main(){FDCAN_HandleTypeDef h{};configure_fdcan(&h);assert(configured==15 && enabled==1);}
+int main(){
+    FDCAN_HandleTypeDef h{};
+    configure_fdcan(&h);
+    assert(configured==15 && enabled==FDCAN_TIMESTAMP_EXTERNAL &&
+           "CAN FD freshness requires TIM3, not the CAN bit-time counter");
+}
 '''
 with tempfile.TemporaryDirectory(dir='/tmp/opencode') as d:
     cpp,exe=Path(d)/'test.cpp',Path(d)/'test'

@@ -1,5 +1,19 @@
 # VBDrive firmware release path
 
+## Deployed source baseline
+
+The fork's Servo/Immediate-only/TIM3 baseline reproduces the application
+read back on J1–J6 on 2026-11-20: GetInfo CRC-64 `ff05b9c55dcce007`,
+app HEX SHA-256 `c232a13c1e35a2e15e2b4aaed281092ebdc98d84e717115a51616e7d28b10dc7`.
+Build the `VBDrive.elf` target with the Release preset, pinned submodules,
+Arm GNU Toolchain 14.3.Rel1, Nunavut 2.3.1 and the CMSIS archive
+`Drivers/CMSIS/DSP/Lib/GCC/libarm_cortexM4lf_math.a` (SHA-256
+`8ea78dc0a463f4c5d196887c1a36ce8d5ff141e9ffcded4ad1a50a22c72f6e9d`).
+Use `tests/firmware_identity.py` to check the built app CRC without opening CAN.
+Matching source does not authorize flashing or qualify powered operation.
+
+## Historical release wrapper
+
 > **Integration not qualified. Do not run the flashing commands below.** The
 > inherited wrapper is pinned to an older historical release branch and checkout;
 > it is not a release procedure for `integrate-foc-sync`. The new image still

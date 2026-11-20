@@ -20,7 +20,8 @@ ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled, Motor
     auto motor = get_motor();
     if (!motor) return ParameterWriteResult::UNAVAILABLE;
     const auto start_generation = motor->get_stop_generation();
-    if (enabled && !is_app_running()) return ParameterWriteResult::INVALID;
+    if (enabled && (!is_app_running() || configs.get_committed_config().app.sync_mode != 0))
+        return ParameterWriteResult::INVALID;
     if (!enabled) {
         restore_motor_enable = false;
         motor_disable_diagnostics.record(reason);
@@ -226,7 +227,6 @@ void DriveStateController::process_command(std::string_view command, UARTRespons
                 ? CommandState::NOT_CALIBRATED : CommandState::RUNNING);
             configs.get_config().app.apply_servo_config();
             configs.get_config().app.apply_temperature_config();
-            CRITICAL_SECTION({ foc_cycle_sync.set_mode(static_cast<SyncMode>(configs.get_config().app.sync_mode)); })
             if (!service_temperature()) {
                 responses.append("SAVE ERROR: driver enable failed; config saved\r\n");
                 return;

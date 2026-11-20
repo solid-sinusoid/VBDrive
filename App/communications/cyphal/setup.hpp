@@ -83,7 +83,7 @@ void configure_fdcan(FDCAN_HandleTypeDef* hfdcan) {
     hfdcan->Init.DataTimeSeg1 = 5;
     hfdcan->Init.DataTimeSeg2 = 4;
     hfdcan->Init.StdFiltersNbr = 0;
-    hfdcan->Init.ExtFiltersNbr = 5;
+    hfdcan->Init.ExtFiltersNbr = 4;
     hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
 
     hfdcan->Init.NominalPrescaler = voltbro_can_nominal_prescaler(get_app_manager().get_committed_config().base.fdcan_nominal_baud);
@@ -92,8 +92,14 @@ void configure_fdcan(FDCAN_HandleTypeDef* hfdcan) {
     if (HAL_FDCAN_Init(hfdcan) != HAL_OK) {
         Error_Handler();
     }
+    // RM0440 §44.4.8: FDCAN captures TIM3[15:0] at SOF in external mode.
+    __HAL_RCC_TIM3_CLK_ENABLE();
+    TIM3->PSC = TIM2->PSC;
+    TIM3->ARR = UINT16_MAX;
+    TIM3->EGR = TIM_EGR_UG;
+    TIM3->CR1 = TIM_CR1_CEN;
     if (HAL_FDCAN_ConfigTimestampCounter(hfdcan, FDCAN_TIMESTAMP_PRESC_16) != HAL_OK ||
-        HAL_FDCAN_EnableTimestampCounter(hfdcan, FDCAN_TIMESTAMP_INTERNAL) != HAL_OK) {
+        HAL_FDCAN_EnableTimestampCounter(hfdcan, FDCAN_TIMESTAMP_EXTERNAL) != HAL_OK) {
         Error_Handler();
     }
 }
@@ -197,7 +203,6 @@ void heartbeat() {
 
 __attribute__((hot)) void cyphal_loop() {
     VBDRIVE_PROFILE_COUNT(cyphal_loop_invocations)
-    service_foc_watchdog(); // A transport error must not suspend the control watchdog.
     if (_is_cyphal_on) {
         cyphal_interface->process_canard_rx();
     }
@@ -222,11 +227,12 @@ __attribute__((hot)) void cyphal_loop() {
     }
 }
 
-static std::byte cyphal_bss_buffer[
+static_assert(sizeof(O1Allocator) % alignof(G4CAN) == 0);
+alignas(G4CAN) static std::byte cyphal_bss_buffer[
     sizeof(CyphalInterface) +
     sizeof(G4CAN) +
     sizeof(O1Allocator)
-] __attribute__((aligned(4)));
+];
 std::byte cyphal_queue_buffer_shared[SHARED_BUFFER_SIZE] __attribute__((aligned(O1HEAP_ALIGNMENT)));
 
 void start_cyphal() {

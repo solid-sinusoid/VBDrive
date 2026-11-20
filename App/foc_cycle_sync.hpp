@@ -73,7 +73,15 @@ public:
                       std::uint32_t receipt_age_ticks = 0);
     void start_immediate_watchdog(std::uint32_t timer_tick);
     bool immediate_watchdog_expired(std::uint32_t timer_tick, bool wrap_pending = false);
+    bool accepts_immediate_servo(std::uint32_t now, std::uint32_t receipt) {
+        const auto age = static_cast<std::uint32_t>(now - receipt);
+        // A better timestamp must not release queued frames from before Enable.
+        return age < 500U && (!immediate_watchdog_active_ ||
+            (age < static_cast<std::uint32_t>(now - immediate_started_tick_) &&
+             !immediate_watchdog_expired(now)));
+    }
     SyncResult on_sync(std::uint16_t cycle_id, SyncPhase phase, std::uint64_t rx_us);
+    bool has_armed_command() const { return armed_slot_.load(std::memory_order_acquire) != no_slot; }
     std::optional<AppliedCycle> consume_armed(std::uint64_t apply_us);
     void complete_apply(const AppliedCycle& applied, bool accepted);
     bool immediate_marker(std::uint16_t cycle_id, std::uint64_t marker_us);

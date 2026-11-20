@@ -141,7 +141,7 @@ target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
 file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS "App/*.cpp")
 file(GLOB_RECURSE LIBVOLTBRO_SOURCES CONFIGURE_DEPENDS "Drivers/libvoltbro/*.cpp" "Drivers/libvoltbro/*.c")
 # Keep recovery metadata reserved without sacrificing the O3 FOC implementation.
-set_source_files_properties(App/app.cpp App/foc_cycle_sync.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+set_source_files_properties(App/app.cpp App/foc_cycle_sync.cpp App/config/config.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${USER_SOURCES}
     ${LIBVOLTBRO_SOURCES}

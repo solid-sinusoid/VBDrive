@@ -31,6 +31,7 @@ void record_invalid_command() {
     switch (id) {
         case ParameterId::SYNC_MODE: value = uint32_t{config.sync_mode}; return true;
         case ParameterId::SYNC_VERSION: value = uint32_t{5}; return true;
+        case ParameterId::SERVO_VERSION: value = uint32_t{1}; return true;
         case ParameterId::DIAG_DISABLE: value = motor_disable_diagnostics.packed_state(); return true;
         case ParameterId::DIAG_CAN: value = read_fdcan_diagnostics(); return true;
         case ParameterId::DIAG_CAN_RX_FIFO: value = read_fdcan_rx_fifo_diagnostics(); return true;
@@ -344,9 +345,8 @@ void record_invalid_command() {
             break;
         case ParameterId::SYNC_MODE: {
             const auto mode = std::get<uint32_t>(value);
-            if (mode > 1 || (apply_runtime && get_motor()->is_on())) return ParameterWriteResult::INVALID;
+            if (mode != 0 || (apply_runtime && get_motor()->is_on())) return ParameterWriteResult::INVALID;
             config.sync_mode = static_cast<uint8_t>(mode);
-            if (!staged) { CRITICAL_SECTION({ foc_cycle_sync.set_mode(static_cast<SyncMode>(mode)); }) }
             break;
         }
         case ParameterId::NODE_ID:
@@ -379,7 +379,7 @@ ParameterWriteResult write_runtime_parameter(ParameterId id, const ParameterValu
 }
 
 bool VBDriveConfig::are_required_params_set(const BaseConfigData& base) const {
-    return base.node_id != 0 && base.node_id <= 127 && gear_ratio != 0 && sync_mode <= 1;
+    return base.node_id != 0 && base.node_id <= 127 && gear_ratio != 0 && sync_mode == 0;
 }
 
 ServoInputConfig VBDriveConfig::servo_input_config() const {

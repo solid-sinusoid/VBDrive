@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise production subscriptions, cycle machine and IRQ adapter with hardware doubles."""
+"""Exercise Command 2.0 Immediate and its IRQ deadline with hardware doubles."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,7 +29,6 @@ prefix = r'''
 #include <cstring>
 #include <libcanard/canard.h>
 #include <voltbro/foc/command_2_0.h>
-#include <voltbro/foc/sync_2_0.h>
 #include <voltbro/foc/command_status_1_0.h>
 #include "foc_cycle_sync.hpp"
 #include "disable_diagnostics.hpp"
@@ -41,7 +40,8 @@ constexpr int HAL_OK=0;
 constexpr unsigned DEFAULT_TIMEOUT_MICROS=1000000;
 constexpr CanardPortID FOC_COMMAND_STATUS_PORT=3810;
 uint64_t now_us=1000;
-uint64_t micros_64(){return now_us;}
+unsigned micros_calls=0;
+uint64_t micros_64(){++micros_calls;return now_us;}
 struct Timer;
 struct Counter {
     unsigned value=0; bool wrap_on_read=false; Timer* timer=nullptr;
@@ -61,13 +61,7 @@ template<class T> struct AbstractSubscription {
     CanardRxSubscription sub{};
     AbstractSubscription(int,CanardPortID){}
     virtual void handler(const T&,CanardRxTransfer*)=0;
-    virtual void accept(CanardRxTransfer* transfer){
-        T msg{};size_t size=transfer->payload_size;
-        if constexpr(std::is_same_v<T,voltbro_foc_command_2_0>)
-            voltbro_foc_command_2_0_deserialize_(&msg,static_cast<const uint8_t*>(transfer->payload),&size);
-        else voltbro_foc_sync_2_0_deserialize_(&msg,static_cast<const uint8_t*>(transfer->payload),&size);
-        handler(msg,transfer);
-    }
+    virtual void accept(CanardRxTransfer*)=0;
 };
 struct FOCTarget {float torque{},angle{},velocity{},angle_kp{},velocity_kp{};};
 enum class VBDriveStatus{NOMINAL,COOLING_DOWN};
@@ -97,9 +91,9 @@ unsigned profile_main_begin(){return 0;}
 void profile_main_end(unsigned){}
 unsigned errors=0;
 void record_invalid_command(){++errors;}
-FocCycleSync foc_cycle_sync{SyncMode::Synchronized};
+FocCycleSync foc_cycle_sync{SyncMode::Immediate};
 MotorDisableDiagnostics motor_disable_diagnostics;
-struct Registers {uint32_t TXBRP=0;} regs;
+struct Registers {uint32_t TXBRP=0,TSCC=2;} regs;
 struct Fdcan {Registers* Instance=&regs;} hfdcan1;
 constexpr unsigned FDCAN_TXBRP_TRP=7;
 unsigned free_slots=3,aborted=0;
@@ -108,7 +102,9 @@ int HAL_FDCAN_AbortTxRequest(Fdcan*,unsigned mask){aborted=mask;free_slots=3;ret
 struct Sink {
     bool receipt_known=true;
     uint32_t receipt_tick=1000;
-    bool received_after_tick(uint32_t& tick){tick=receipt_tick;return receipt_known;}
+    bool received_after_tick(uint32_t& tick, bool hardware=false){
+        assert(!hardware);tick=receipt_tick;return receipt_known;
+    }
     std::vector<voltbro_foc_command_status_1_0> statuses;
     void send_msg(voltbro_foc_command_status_1_0* msg,unsigned port,CanardTransferID*,uint64_t,CanardPriority priority){
         assert(port==3810 && priority==CanardPriorityImmediate);
@@ -122,8 +118,7 @@ bool _is_cyphal_on=true;
 void publish_foc_statuses();
 '''
 handlers = interface[interface.index('class FOCCommandSub:'):interface.index('class ServoSub:')]
-helpers = '\n'.join(function(app, name) for name in (
-    'void reset_foc_cycle_session(', 'void service_foc_watchdog('))
+helpers = function(app, 'void reset_foc_cycle_session(')
 status = function(interface, 'void publish_command_status(')
 status_drain = function(interface, 'void publish_foc_statuses(')
 program = prefix + function(app, 'ImmediateTimerSnapshot immediate_timer_snapshot(') + status + status_drain + helpers + '\nvoid Manager::reset_foc_cycle_session(){::reset_foc_cycle_session();}\n' + handlers
@@ -131,13 +126,17 @@ program += function(app, 'extern "C" __attribute__((hot, optimize("O3"))) void m
 program += r'''
 #define STM32G4 1
 constexpr unsigned FDCAN_RX_FIFO0=0,FDCAN_RX_FIFO1=1;
+constexpr unsigned FDCAN_TSCC_TSS=3,FDCAN_TIMESTAMP_EXTERNAL=2,TIM_CR1_CEN=1;
+struct {uint32_t CNT=0,CR1=TIM_CR1_CEN;} tim3;
+auto* TIM3=&tim3;
 struct QueuedFrame {uint32_t id;std::vector<uint8_t> bytes;};
 std::deque<QueuedFrame> hardware_fifo;
 unsigned HAL_FDCAN_GetRxFifoFillLevel(void*,unsigned fifo){return fifo==0 ? hardware_fifo.size() : 0;}
 struct G4CAN {
-    void* handler=nullptr;
-    uint32_t rx_empty_tick[2]{},rx_received_after_tick=0;
-    bool rx_empty_known[2]{},rx_receipt_valid=false;
+    Fdcan* handler=&hfdcan1;
+    struct {uint64_t micros_64() const {return now_us;}} utilities;
+    RX_FIELDS
+    RX_INVALIDATE
     CanardInstance* rx=nullptr; FOCCommandSub* command=nullptr;
     unsigned delay=0;
     bool read_frame_from_fifo(CanardFrame* frame,uint8_t* bytes,unsigned) {
@@ -155,6 +154,12 @@ struct G4CAN {
     void process_canard_rx(bool all=true);
 };
 '''
+provider_header = (root/'Drivers/libcxxcanard/cyphal/providers/G4CAN.h').read_text()
+program = program.replace('RX_FIELDS',
+    provider_header[provider_header.index('uint32_t rx_hardware_timestamp'):
+                    provider_header.index('bool read_frame_from_fifo(')])
+program = program.replace('RX_INVALIDATE',
+    function(provider_header, 'void invalidate_rx_receipt(').replace(' override', ''))
 program += function((root/'Drivers/libcxxcanard/cyphal/providers/G4CAN.cpp').read_text(),'void G4CAN::process_canard_rx(')
 program += r'''
 void test_fifo_to_irq(FOCCommandSub& command) {
@@ -201,35 +206,18 @@ void stage(FOCCommandSub& sub,uint16_t cycle,uint8_t source=42){
     CanardRxTransfer transfer{};transfer.timestamp_usec=now_us;transfer.metadata.remote_node_id=source;
     sub.handler(cmd,&transfer);
 }
-void marker(FOCSyncSub& sub,uint16_t cycle,uint8_t phase,uint8_t source=42){
-    voltbro_foc_sync_2_0 msg{};msg.cycle_id=cycle;msg.phase=phase;
-    CanardRxTransfer transfer{};transfer.timestamp_usec=now_us;transfer.metadata.remote_node_id=source;
-    sub.handler(msg,&transfer);
-}
 int main(){
     timer.CNT.timer=&timer;
-    FOCCommandSub command(0,2301);FOCSyncSub sync(0,3809);
-    // Commands are staged without changing the active target or PI; STAGED is immediate.
-    regs.TXBRP=7;free_slots=0;stage(command,1);
-    assert(device.targets==0 && device.kp==4);
-    assert(sink.statuses.size()==1 && sink.statuses.back().status==0 && aborted==7);
-    main_callback();assert(device.targets==0);
-    marker(sync,1,0);now_us+=25;main_callback();
-    assert(device.targets==0 && device.kp==4); // PREPARE never changes physical control.
-    while(auto status=foc_cycle_sync.pop_status()) {
-        if(status->status==StatusCode::Applied)break;
-    }
-    stage(command,2);marker(sync,2,1);now_us+=25;main_callback();
-    assert(device.targets==1 && device.target.torque==1 && device.target.angle==.5f);
-    assert(device.kp==3 && device.ki==400);
-    std::optional<CommandStatus> ack;
-    while(auto status=foc_cycle_sync.pop_status())if(status->status==StatusCode::Applied)ack=status;
-    assert(ack && ack->status==StatusCode::Applied);
-    marker(sync,2,1);main_callback();assert(device.targets==1);
-    // Master validation covers COMMAND as well as SYNC, so another publisher cannot inject a target.
-    reset_foc_cycle_session();const auto before=sink.statuses.size();
-    stage(command,2,43);marker(sync,2,1,43);main_callback();
-    assert(device.targets==1 && sink.statuses.size()==before);
+    FOCCommandSub command(0,2301);
+    auto enable=[] {
+        device.on=true;manager.running=true;device.valid=true;device.status=VBDriveStatus::NOMINAL;
+        timer.CNT=1000;foc_cycle_sync.start_immediate_watchdog(1000);
+        timer.CNT=sink.receipt_tick=1001;
+    };
+    enable();main_callback();assert(device.targets==0 && micros_calls==0);
+    const auto before=sink.statuses.size();
+    stage(command,1,43);main_callback();
+    assert(device.targets==0 && sink.statuses.size()==before && micros_calls==0);
     // DSDL implicit zero-extension must not turn a truncated/old command into a new target.
     uint8_t wire[30]{};voltbro_foc_command_2_0 msg{};msg.cycle_id=30;
     size_t size=sizeof(wire);assert(voltbro_foc_command_2_0_serialize_(&msg,wire,&size)==0);
@@ -237,9 +225,14 @@ int main(){
     short_transfer.metadata.remote_node_id=42;short_transfer.timestamp_usec=now_us;
     command.accept(&short_transfer);
     assert(sink.statuses.size()==before && !foc_cycle_sync.consume_armed(now_us));
+    regs.TXBRP=7;free_slots=0;stage(command,1);
+    assert(!device.targets && device.kp==4 && aborted==7);
+    main_callback();assert(device.targets==1 && device.target.torque==1 && device.target.angle==.5f);
+    assert(device.kp==3 && device.ki==400 && micros_calls==1);
+    main_callback();assert(device.targets==1 && micros_calls==1);
     // OFF, maintenance and thermal fault cannot retain a command for later replay.
     for(unsigned reason=0;reason<3;++reason){
-        reset_foc_cycle_session();stage(command,3);marker(sync,3,1);
+        enable();stage(command,3);
         if(reason==0)device.on=false;
         if(reason==1)manager.running=false;
         if(reason==2)device.status=VBDriveStatus::COOLING_DOWN;
@@ -248,76 +241,8 @@ int main(){
         main_callback();assert(device.targets==1);
     }
     // Invalidated limits at apply time fail closed and report rejection instead of APPLIED.
-    reset_foc_cycle_session();stage(command,4);marker(sync,4,1);device.valid=false;
+    enable();stage(command,4);device.valid=false;
     main_callback();assert(!device.on && device.targets==1);
-    device.valid=true;
-    // Watchdog clears enabled intent through the state controller, not a raw motor stop.
-    reset_foc_cycle_session();device.on=true;stage(command,5);marker(sync,5,1);main_callback();
-    now_us+=50001;service_foc_watchdog();assert(!device.on);
-    bool timeout_reported=false;
-    for(const auto& status:sink.statuses)timeout_reported|=(status.status==3 && status.reason==8);
-    assert(timeout_reported);
-    reset_foc_cycle_session();device.on=true;sink.statuses.clear();
-    marker(sync,300,1);_is_cyphal_on=false;now_us+=50001;
-    service_foc_watchdog();assert(!device.on && sink.statuses.empty());
-    _is_cyphal_on=true;
-    device.on=true;main_callback();assert(device.targets==2);
-    // Rejected traffic during a thermal trip must not create a new watchdog session
-    // that cancels the upstream neutral recovery after cooling.
-    reset_foc_cycle_session();device.on=false;device.status=VBDriveStatus::COOLING_DOWN;
-    marker(sync,99,1);
-    device.status=VBDriveStatus::NOMINAL;device.on=true;now_us+=50001;
-    service_foc_watchdog();assert(device.on);
-    // A full status queue must not hide the watchdog's final fail-closed reason.
-    reset_foc_cycle_session();device.on=true;sink.statuses.clear();
-    marker(sync,200,1);
-    for(unsigned i=0;i<7;++i)foc_cycle_sync.stage(CycleCommand{.cycle_id=uint16_t(201+i)},false,now_us);
-    now_us+=50001;service_foc_watchdog();assert(!device.on);
-    timeout_reported=false;
-    for(const auto& status:sink.statuses)timeout_reported|=(status.status==3 && status.reason==8);
-    assert(timeout_reported);
-    // Actual generated serializers and libcanard reassembly reach the production accept()/handler()/IRQ.
-    for(size_t mtu : {8,12,16,20,24,32,48,64}) {
-        reset_foc_cycle_session();device=Motor{};
-        auto alloc=+[](CanardInstance*,size_t n){return std::malloc(n);};
-        auto release=+[](CanardInstance*,void* p){std::free(p);};
-        auto tx=canardInit(alloc,release),rx=canardInit(alloc,release);
-        tx.node_id=42;rx.node_id=1;
-        auto queue=canardTxInit(32,mtu);
-        CanardRxSubscription command_sub{},sync_sub{};
-        assert(canardRxSubscribe(&rx,CanardTransferKindMessage,2301,30,0,&command_sub)>=0);
-        assert(canardRxSubscribe(&rx,CanardTransferKindMessage,3809,3,0,&sync_sub)>=0);
-        auto send=[&](unsigned port,uint8_t* bytes,size_t size){
-            CanardTransferMetadata meta{CanardPriorityImmediate,CanardTransferKindMessage,
-                static_cast<CanardPortID>(port),CANARD_NODE_ID_UNSET,0};
-            assert(canardTxPush(&queue,&tx,now_us+1000000,&meta,size,bytes)>0);
-            unsigned received=0;
-            while(auto* item=canardTxPeek(&queue)) {
-                CanardRxTransfer transfer{};
-                const int result=canardRxAccept(&rx,now_us,&item->frame,0,&transfer,nullptr);
-                assert(result>=0);
-                if(result==1) {
-                    ++received;
-                    if(port==2301)command.accept(&transfer);else sync.accept(&transfer);
-                    release(&rx,transfer.payload);
-                }
-                release(&tx,canardTxPop(&queue,item));
-            }
-            assert(received==1);
-        };
-        voltbro_foc_command_2_0 cmd{};cmd.cycle_id=7;cmd._torque.newton_meter=1;
-        cmd.I_kp.value=3;cmd.I_ki.value=400;
-        uint8_t command_bytes[30]{};size_t command_size=30;
-        assert(voltbro_foc_command_2_0_serialize_(&cmd,command_bytes,&command_size)==0);
-        send(2301,command_bytes,command_size);main_callback();assert(device.targets==0);
-        voltbro_foc_sync_2_0 run{};run.cycle_id=7;run.phase=1;
-        uint8_t marker_bytes[3]{};size_t marker_size=3;
-        assert(voltbro_foc_sync_2_0_serialize_(&run,marker_bytes,&marker_size)==0);
-        send(3809,marker_bytes,marker_size);now_us+=25;main_callback();
-        assert(device.targets==1 && device.target.torque==1 && device.kp==3 && device.ki==400);
-        canardRxUnsubscribe(&rx,CanardTransferKindMessage,2301);
-        canardRxUnsubscribe(&rx,CanardTransferKindMessage,3809);
-    }
     // Immediate timeout is checked in the real IRQ adapter even if thread mode stalls.
     foc_cycle_sync.set_mode(SyncMode::Immediate);device=Motor{};timer.CNT=UINT32_MAX-99U;
     foc_cycle_sync.start_immediate_watchdog(timer.CNT);
@@ -378,4 +303,4 @@ with tempfile.TemporaryDirectory(prefix='vbdrive-sync-app-') as directory:
                     '-I'+str(root/'build/Release/cyphal_types/c'),str(path/'test.cpp'),
                     str(root/'App/foc_cycle_sync.cpp'),str(path/'canard.o'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)
-print('PASS: production synchronized COMMAND/PREPARE/RUN/IRQ, master gate, OFF, fault and watchdog')
+print('PASS: Command 2.0 Immediate, idle IRQ skips timestamp, master gate, OFF, faults and watchdog')

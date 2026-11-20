@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host smoke of UART motion adapters and historical generated serializer layouts.
 
-Run after building RelWithDebInfo. No hardware access or motion.
+Run after building Release. No hardware access or motion.
 """
 from pathlib import Path
 import subprocess
@@ -30,14 +30,24 @@ source = r'''
 #include <voltbro/foc/state_simple_1_0.h>
 #include <voltbro/foc/Servo_1_0.h>
 #include <voltbro/foc/specific_control_1_0.h>
+#include "foc_cycle_sync.hpp"
+FocCycleSync foc_cycle_sync{SyncMode::Immediate};
+struct ImmediateTimerSnapshot { uint32_t tick; bool wrap_pending; };
+ImmediateTimerSnapshot immediate_timer_snapshot() { return {1000,false}; }
+struct Sink { bool received_after_tick(uint32_t& tick, bool require_precise_sof) {
+    assert(require_precise_sof); tick=1000; return true;
+} } sink;
+auto get_interface() { return &sink; }
 using InterfacePtr = int;
 template<class T> struct AbstractSubscription {
     AbstractSubscription(int, CanardPortID) {}
     virtual void handler(const T&, CanardRxTransfer*) = 0;
+    virtual void accept(CanardRxTransfer*) {}
 };
 struct FOCTarget {float torque, angle, velocity, angle_kp, velocity_kp;};
 enum class VBDriveStatus { NOMINAL, COOLING_DOWN };
 struct Motor {
+    bool is_on() const { return true; }
     VBDriveStatus get_status()const{return VBDriveStatus::NOMINAL;}
     FOCTarget target{};
     float kp=17, ki=19;
@@ -63,17 +73,19 @@ struct AppManager {bool is_app_running(){return app_running;}} manager;
 auto& get_app_manager(){return manager;}
 int errors=0;
 void record_invalid_command() {++errors;}
-void reset_foc_cycle_session() {}
+void reset_foc_cycle_session() { foc_cycle_sync.reset_session(); }
 '''+handler+servo_handler+r'''
 int main() {
     ServoSub servo_sub(0,3418);
+    CanardRxTransfer transfer{}; transfer.metadata.remote_node_id=42;
     app_running=false;assert(!apply_servo_command(0,0,false,0) && !apply_mit_command({}));
     app_running=true;
     for (uint8_t type : {0,1,2,3,4,5,6,255}) {
+        foc_cycle_sync.reset_session();
         device=Motor{}; errors=0;
         voltbro_foc_Servo_1_0 command{};
         command.control_type=type; command.set_point_value=.25f;
-        servo_sub.handler(command,nullptr);
+        servo_sub.handler(command,&transfer);
         if (type<7) {
             assert(device.servo_type==type && device.servo_value==.25f && errors==0);
         } else assert(device.servo_type==-1 && errors==1);
@@ -92,8 +104,9 @@ int main() {
         assert(decoded.control_type==type && decoded.set_point_value==.25f);
         assert(decoded.command_idx.count==1 && decoded.command_idx.elements[0]==255);
     }
+    foc_cycle_sync.reset_session();
     device=Motor{}; device.valid=false; errors=0;
-    servo_sub.handler({},nullptr);assert(errors==1);
+    servo_sub.handler({},&transfer);assert(errors==1);
     static_assert(voltbro_foc_command_1_0_EXTENT_BYTES_==28);
     static_assert(voltbro_foc_MIT_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_==20);
     for (size_t mtu : {8,12,16,20,24,32,48,64}) {
@@ -211,6 +224,8 @@ with tempfile.TemporaryDirectory(prefix='vbdrive-mit-') as directory:
     subprocess.run(['cc', '-std=c11', '-I'+str(lib/'libcanard'), '-c',
                     str(lib/'libcanard/canard.c'), '-o', str(tmp/'canard.o')], check=True)
     subprocess.run(['c++', '-std=c++20', '-I'+str(lib),
-                    '-I'+str(root/'build/RelWithDebInfo/cyphal_types/c'),
-                    str(tmp/'test.cpp'), str(tmp/'canard.o'), '-o', str(tmp/'test')], check=True)
+                    '-I'+str(root/'App'),
+                    '-I'+str(root/'build/Release/cyphal_types/c'),
+                    str(tmp/'test.cpp'), str(tmp/'canard.o'), str(root/'App/foc_cycle_sync.cpp'),
+                    '-o', str(tmp/'test')], check=True)
     subprocess.run([str(tmp/'test')], check=True)

@@ -78,6 +78,8 @@ Drive* active;
 void irq_stop(){active->stop();reset_foc_cycle_session();}
 Drive* get_motor(){return active;}
 struct DriveStateController {
+    struct { struct Config { struct { uint8_t sync_mode{}; } app; } config;
+             const Config& get_committed_config() const { return config; } } configs;
     bool restore_motor_enable=false;
     bool is_app_running(){return true;}
     ParameterWriteResult set_motor_enabled(bool enabled, MotorDisableReason reason=MotorDisableReason::RegisterStop);
@@ -96,6 +98,9 @@ int main() {
     { Drive d; active=&d; DriveStateController manager; armed=false; inject=0;
       assert(manager.set_motor_enabled(true)==ParameterWriteResult::OK); assert(moe && d._is_on && armed);
       inject=5; manager.set_motor_enabled(true); assert(!moe && !d._is_on && !armed); }
+    { Drive d; active=&d; DriveStateController manager; manager.configs.config.app.sync_mode=1;
+      assert(manager.set_motor_enabled(true)==ParameterWriteResult::INVALID);
+      assert(!moe && !d._is_on && !armed); }
     { Drive d; active=&d; DriveStateController manager; manager.restore_motor_enable=true; inject=4;
       assert(!manager.service_temperature()); assert(!moe && !d._is_on && !armed); }
 }

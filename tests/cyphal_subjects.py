@@ -26,7 +26,7 @@ enum class SyncMode{Immediate,Synchronized};
 struct Sync {void set_mode(SyncMode){} void set_applied_retry_slot(unsigned){}} foc_cycle_sync;
 int hfdcan1;
 int HAL_FDCAN_ConfigGlobalFilter(int*,unsigned,unsigned,unsigned,unsigned){return 0;}
-struct Catalog {constexpr unsigned size()const{return 60;}} PARAMETER_CATALOG;
+struct Catalog {constexpr unsigned size()const{return 61;}} PARAMETER_CATALOG;
 int PARAMETER_NAMES;
 void handle_parameter_register(){}
 template<unsigned>struct StaticRegisters {int names;void(*handler)();};
@@ -60,11 +60,13 @@ int apply_filter(unsigned index,int*,unsigned id,unsigned fifo=0){filters.push_b
 ''' + setup + r'''
 int main(){
  setup_subscriptions();
- assert(foc_command_sub->port==2301 && foc_sync_sub->port==3809 && servo_sub->port==3408);
- assert(filters.size()==5);
- assert(filters[0].id==2301 && filters[0].fifo==1);
- assert(filters[3].id==3809 && filters[3].fifo==1);
- for(const auto& f:filters)assert(f.id!=2108);
+  assert(foc_command_sub->port==2301 && foc_sync_sub->port==0 && servo_sub->port==3408);
+  assert(filters.size()==4);
+  assert(filters[0].id==2301 && filters[0].fifo==1);
+  assert(filters[1].id==9001 && filters[1].fifo==0);
+  assert(filters[2].id==9002 && filters[2].fifo==0);
+  assert(filters[3].index==3 && filters[3].id==3408 && filters[3].fifo==1);
+  for(const auto& f:filters)assert(f.id!=2108 && f.id!=3809);
  // Verify the actual libcanard bitmask does not admit the legacy subject.
  const auto current=canardMakeFilterForSubject(foc_command_sub->port);
  const auto legacy=canardMakeFilterForSubject(2108);
@@ -79,8 +81,7 @@ int main(){
    assert((fresh.extended_can_id & fresh.extended_mask) !=
           (old.extended_can_id & fresh.extended_mask));
    const CanardFilter other_filters[]{
-    canardMakeFilterForSubject(FOC_SYNC_PORT),
-    canardMakeFilterForSubject(SERVO_PORT+new_node),
+     canardMakeFilterForSubject(SERVO_PORT+new_node),
     canardMakeFilterForService(384,new_node),
     canardMakeFilterForService(430,new_node)};
    for(const auto& f:other_filters)
@@ -96,4 +97,4 @@ with tempfile.TemporaryDirectory(prefix='vbdrive-subjects-') as d:
     subprocess.run(['cc','-std=c11','-I'+str(lib),'-c',str(lib/'canard.c'),'-o',str(p/'canard.o')],check=True)
     subprocess.run(['c++','-std=c++20','-Wall','-Wextra','-Werror','-I'+str(lib.parent),str(p/'test.cpp'),str(p/'canard.o'),'-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],check=True)
-print('PASS: command2 uses 2300+node and is disjoint from every legacy node; sync/Servo preserved')
+print('PASS: no filter or subscription for Sync 3809; Command2/Servo and services remain')
