@@ -16,7 +16,7 @@ CommandState DriveStateController::get_state() const { return app_state; }
 bool DriveStateController::is_app_running() const { return app_state == CommandState::RUNNING; }
 bool DriveStateController::is_logging() const { return is_app_running() && logging; }
 
-ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled, MotorDisableReason reason) {
+ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled, MotorDisableReason reason, bool capture) {
     auto motor = get_motor();
     if (!motor) return ParameterWriteResult::UNAVAILABLE;
     const auto start_generation = motor->get_stop_generation();
@@ -34,7 +34,7 @@ ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled, Motor
         if (motor->get_status() != VBDriveStatus::NOMINAL) return ParameterWriteResult::INVALID;
     }
     const auto result = enabled
-        ? motor->start_guarded(start_generation, [] { foc_cycle_sync.start_immediate_watchdog(TIM2->CNT); })
+        ? motor->start_guarded(start_generation, [] { foc_cycle_sync.start_immediate_watchdog(TIM2->CNT); },capture)
         : motor->stop();
     if (result != HAL_OK) return ParameterWriteResult::INVALID;
     return ParameterWriteResult::OK;

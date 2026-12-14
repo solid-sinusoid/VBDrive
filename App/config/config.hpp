@@ -82,7 +82,8 @@ enum class ParameterId : uint8_t {
     SYNC_COMMAND_PROGRESS,
     SYNC_STAGED_STATUS_PROGRESS,
     SYNC_STATUS_QUEUE_PROGRESS,
-    SERVO_VERSION
+    SERVO_VERSION,
+    STARTUP_HOLD_ON
 };
 
 using ParameterValue = std::variant<uint32_t, int32_t, float, bool, std::string_view>;
@@ -105,7 +106,7 @@ enum class ParameterWriteResult : uint8_t {
     UNAVAILABLE
 };
 
-inline constexpr std::array<ParameterDefinition, 61> PARAMETER_CATALOG{{
+inline constexpr std::array<ParameterDefinition, 62> PARAMETER_CATALOG{{
     {ParameterId::GEAR,          "gear",          ParameterType::NATURAL32, true,  true, ParameterValue{uint32_t{36}}},
     {ParameterId::MAX_I,         "max_i",         ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
     {ParameterId::MAX_SPD,       "max_spd",       ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
@@ -167,6 +168,7 @@ inline constexpr std::array<ParameterDefinition, 61> PARAMETER_CATALOG{{
     {ParameterId::SYNC_STAGED_STATUS_PROGRESS, "sync.diag.staged_status_progress", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::SYNC_STATUS_QUEUE_PROGRESS, "sync.diag.status_queue_progress", ParameterType::NATURAL32, false, false, std::nullopt},
     {ParameterId::SERVO_VERSION, "servo.version", ParameterType::NATURAL32, false, false, std::nullopt},
+    {ParameterId::STARTUP_HOLD_ON, "startup.hold_on", ParameterType::BIT, true, false, std::nullopt},
 }};
 
 consteval bool parameter_catalog_is_valid() {

@@ -157,6 +157,9 @@ void record_invalid_command() {
         case ParameterId::IS_ON:
             value.emplace<bool>(motor->is_on());
             return true;
+        case ParameterId::STARTUP_HOLD_ON:
+            value.emplace<bool>(motor->startup_hold_current());
+            return true;
         case ParameterId::BUS_VOLTAGE:
             value.emplace<float>(motor->get_voltage());
             return true;
@@ -368,6 +371,8 @@ void record_invalid_command() {
 }
 
 ParameterWriteResult write_runtime_parameter(ParameterId id, const ParameterValue& value) {
+    if(id==ParameterId::STARTUP_HOLD_ON)
+        return std::get<bool>(value) ? get_app_manager().set_motor_enabled(true,MotorDisableReason::RegisterStop,true) : ParameterWriteResult::INVALID;
     if (id == ParameterId::BOOTLOADER) {
         bootloader_reboot_pending |= std::get<bool>(value);
         return ParameterWriteResult::OK;

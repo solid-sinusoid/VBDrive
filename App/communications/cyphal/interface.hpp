@@ -22,7 +22,7 @@
 #include <voltbro/foc/command_2_0.hpp>
 #include <voltbro/foc/command_status_1_0.hpp>
 #include <voltbro/foc/Servo_1_0.hpp>
-#include <voltbro/foc/state_simple_1_0.hpp>
+#include <voltbro/foc/state_simple_2_0.hpp>
 
 
 extern FDCAN_HandleTypeDef hfdcan1;
@@ -71,14 +71,17 @@ void in_loop_reporting(millis current_t) {
     static millis last_stator_temperature_update_ms = 0;
     if (static_cast<millis>(current_t - report_time) >= 5U) {
         report_time = current_t; // One fresh sample; never replay overdue slots.
-        voltbro_foc_state_simple_1_0 state_msg = {};
+        voltbro_foc_state_simple_2_0 state_msg = {};
 
         state_msg.timestamp.microsecond = system_time();
 
         state_msg.angle.radian = motor->get_angle();
         state_msg.velocity.radian_per_second = motor->get_velocity();
+        const bool is_on = motor->is_on();
+        state_msg.power_state = is_on ?
+            voltbro_foc_state_simple_2_0_POWER_ON : voltbro_foc_state_simple_2_0_POWER_OFF;
         // OFF must not report retained current/torque estimates as energized output.
-        if (motor->is_on()) {
+        if (is_on) {
             state_msg._torque.newton_meter = motor->get_torque();
             state_msg.current.ampere = motor->get_working_current();
         }
@@ -194,9 +197,13 @@ public:
             if (foc_cycle_sync.mode() == SyncMode::Immediate && !timer.wrap_pending &&
                 motor && motor->is_on() && get_interface()->received_after_tick(receipt_tick, true) &&
                 foc_cycle_sync.accepts_immediate_servo(timer.tick, receipt_tick)) {
-                accepted = apply_servo_command(
-                    msg.control_type, msg.set_point_value, msg.command_idx.count != 0,
-                    msg.command_idx.count ? msg.command_idx.elements[0] : 0);
+                const bool special = motor->startup_hold_current() || msg.control_type==7;
+                if(special) {
+                    accepted = get_app_manager().is_app_running() && motor->get_status()==VBDriveStatus::NOMINAL &&
+                        motor->startup_servo(msg.control_type,msg.set_point_value,msg.command_idx.count!=0,
+                                             msg.command_idx.count ? msg.command_idx.elements[0] : 0);
+                } else accepted = apply_servo_command(msg.control_type,msg.set_point_value,msg.command_idx.count!=0,
+                                             msg.command_idx.count ? msg.command_idx.elements[0] : 0);
                 // Shared Serial dispatch clears the cycle session; arm CAN's original deadline atomically.
                 if (accepted) foc_cycle_sync.start_immediate_watchdog(receipt_tick);
             }

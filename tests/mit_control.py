@@ -47,6 +47,8 @@ template<class T> struct AbstractSubscription {
 struct FOCTarget {float torque, angle, velocity, angle_kp, velocity_kp;};
 enum class VBDriveStatus { NOMINAL, COOLING_DOWN };
 struct Motor {
+    bool startup_hold_current() const {return false;}
+    bool startup_servo(uint8_t,float,bool,uint8_t) {return false;}
     bool is_on() const { return true; }
     VBDriveStatus get_status()const{return VBDriveStatus::NOMINAL;}
     FOCTarget target{};

@@ -209,6 +209,7 @@ __attribute__((hot)) void cyphal_loop() {
     if (_is_cyphal_on) {
         millis current_t = millis_32();
         publish_foc_statuses();
+        cyphal_interface->process_canard_tx(false); // Give pending traffic a slot before queuing the next State.
         in_loop_reporting(current_t);
         cyphal_interface->process_canard_tx(false);
 

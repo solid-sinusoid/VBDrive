@@ -27,7 +27,7 @@ public:
     void set_state(CommandState state);
     bool is_app_running() const;
     bool is_logging() const;
-    ParameterWriteResult set_motor_enabled(bool enabled, MotorDisableReason reason = MotorDisableReason::RegisterStop);
+    ParameterWriteResult set_motor_enabled(bool enabled, MotorDisableReason reason = MotorDisableReason::RegisterStop, bool capture = false);
     bool service_temperature();
     void mark_config_changed();
     void persist_pending_config();

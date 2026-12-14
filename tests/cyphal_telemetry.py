@@ -13,8 +13,8 @@ program = r'''
 #include <cmath>
 #include <cstdint>
 #include <vector>
-#include <voltbro/foc/State_1_0.h>
 #include <voltbro/foc/state_simple_1_0.h>
+#include <voltbro/foc/state_simple_2_0.h>
 using millis=uint32_t;
 using CanardTransferID=uint8_t;
 constexpr unsigned FOC_STATE_PORT=3811;
@@ -40,11 +40,8 @@ struct Inverter {
 } motor_inverter;
 struct Sink {
     std::vector<uint64_t> times;
-    voltbro_foc_state_simple_1_0 last{};
-    void send_msg(voltbro_foc_State_1_0*,unsigned port,CanardTransferID*,uint64_t=0){
-        assert(port==3811);times.push_back(now_us);
-    }
-    void send_msg(voltbro_foc_state_simple_1_0* msg,unsigned port,CanardTransferID*,uint64_t=0){
+    voltbro_foc_state_simple_2_0 last{};
+    void send_msg(voltbro_foc_state_simple_2_0* msg,unsigned port,CanardTransferID*,uint64_t=0){
         assert(port==3811);times.push_back(now_us);last=*msg;
     }
 } sink;
@@ -62,10 +59,18 @@ int main(){
     report(2);assert(sink.times.size()==before+1);
     assert(sink.last.angle.radian==1.25f && sink.last.velocity.radian_per_second==-.5f);
     assert(sink.last._torque.newton_meter==3 && sink.last.current.ampere==1);
+    assert(sink.last.power_state==2);
     assert(sink.last.bus_voltage.volt==24);
     assert(std::fabs(sink.last.mcu_temp.kelvin-303.15f)<.001f);
     motor.on=false;report(7);
     assert(sink.last._torque.newton_meter==0 && sink.last.current.ampere==0);
+    uint8_t wire[48]{};
+    size_t size=sizeof wire;
+    assert(voltbro_foc_state_simple_2_0_serialize_(&sink.last,wire,&size)==0);
+    assert(size==37 && wire[35]==0 && wire[36]==1);
+    voltbro_foc_state_simple_1_0 legacy{};
+    assert(voltbro_foc_state_simple_1_0_deserialize_(&legacy,wire,&size)==0);
+    assert(legacy.angle.radian==1.25f && !legacy.has_fault.value);
     // Rising temperature and invalid sensor readings cannot be hidden by telemetry smoothing.
     motor_inverter.stator=95;report(12);
     assert(std::fabs(sink.last.stator_temp.kelvin-368.15f)<.001f);

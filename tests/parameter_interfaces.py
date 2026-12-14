@@ -126,8 +126,11 @@ struct VBDrive {
     int stop() {on=false;reset_servo_input();point_type=SetPointType::VOLTAGE;target={};servo_value=0;return 0;}
     int start() {++starts;on=start_result==0;return start_result;}
     uint32_t get_stop_generation() const {return 0;}
-    int start_guarded(uint32_t, void (*before_enable)()) {
+    bool startup_hold_current() const {return on && captured;}
+    bool captured=false;
+    int start_guarded(uint32_t, void (*before_enable)(), bool capture=false) {
         if(on)return 0;
+        captured=capture;
         const int result=start();
         if(result==0 && before_enable)before_enable();
         return result;
@@ -721,7 +724,7 @@ int main() {
     }
     command("is_on:0");
 
-    assert(PARAMETER_CATALOG.size()==61);
+    assert(PARAMETER_CATALOG.size()==62);
     assert(command("max_temp:?").find("363.149")!=std::string::npos ||
            command("max_temp:?").find("363.150")!=std::string::npos);
     device.inverter.stator=59;

@@ -104,7 +104,7 @@ unsigned HAL_GetTick() { return 100; }
 #define __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(timer) bridge_enabled=false
 #define __HAL_TIM_MOE_ENABLE(timer) bridge_enabled=true
 struct VBDrive : FOC {
-    bool _is_on=false, bridge_enabled=false;
+    bool _is_on=false, bridge_enabled=false, startup_holding=false;
     uint32_t stop_generation=0;
     struct Sensor { bool healthy() const { return true; } } encoder, inductive_sensor;
     VBDriveStatus thermal_status=VBDriveStatus::NOMINAL;
@@ -122,6 +122,8 @@ struct VBDrive : FOC {
     void quit_stall() {}
 '''
 vbdrive = (BASE / "vbdrive/vbdrive.hpp").read_text()
+for name in ("bool in_startup_band(", "bool startup_hold_current(", "bool startup_servo("):
+    source += function(vbdrive, name) + "\n"
 source += function(vbdrive, "HAL_StatusTypeDef stop() override")
 source += function(vbdrive, "HAL_StatusTypeDef start() override")
 source += function(vbdrive, "HAL_StatusTypeDef start_guarded(")
@@ -665,6 +667,20 @@ int main() {
         }
         assert(maximum>.45f && minimum<-.45f); // Stationary measurements cannot erase the reference.
     }
+
+    VBDrive capture;
+    capture.drive_runtime_config.user_position_lower_limit=-1;
+    capture.drive_runtime_config.user_position_upper_limit=1;
+    capture.shaft_angle=1.06f;
+    assert(capture.start_guarded(0,nullptr,true)==HAL_ERROR && !capture.bridge_enabled);
+    capture.shaft_angle=1.04f;
+    assert(capture.start_guarded(capture.stop_generation,nullptr,true)==HAL_OK && capture.startup_hold_current());
+    assert(capture.target==capture.get_angle() && capture.point_type==SetPointType::POSITION);
+    assert(capture.startup_servo(7,0,false,0) && !capture.startup_servo(7,0,true,1));
+    assert(!capture.startup_servo(VELOCITY_DIRECT,1,false,0));
+    assert(capture.startup_servo(POSITION_DIRECT,.9f,false,0) && !capture.startup_hold_current());
+    assert(!capture.startup_servo(7,0,false,0));
+    capture.stop();
 
     // Idempotent is_on for all Servo modes and MIT; off/on starts neutral with fresh PI state.
     VBDrive enabled;

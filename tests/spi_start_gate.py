@@ -66,7 +66,14 @@ struct Drive {
     int stop() { ++stop_generation; moe = false; _is_on = false; return HAL_OK; }
     void force_bootstrap_charge() {}
     void quit_stall() {}
-    int start_guarded(uint32_t expected_generation, void (*before_enable)()) BODY
+    bool startup_holding=false;
+    bool startup_hold_current() const {return _is_on && startup_holding;}
+    enum class SetPointType { POSITION } point_type;
+    float target=0;
+    float get_angle() const {return 0;}
+    bool in_startup_band(float) const {return true;}
+    void reset_control() {}
+    int start_guarded(uint32_t expected_generation, void (*before_enable)(), bool capture=false) BODY
     int start() {return start_guarded(stop_generation, arm);}
     uint32_t get_stop_generation() const {return stop_generation;}
     bool is_on() {bool result=_is_on; if(inject==5){inject=0;irq_stop();} return result;}
@@ -82,7 +89,7 @@ struct DriveStateController {
              const Config& get_committed_config() const { return config; } } configs;
     bool restore_motor_enable=false;
     bool is_app_running(){return true;}
-    ParameterWriteResult set_motor_enabled(bool enabled, MotorDisableReason reason=MotorDisableReason::RegisterStop);
+    ParameterWriteResult set_motor_enabled(bool enabled, MotorDisableReason reason=MotorDisableReason::RegisterStop, bool capture=false);
     bool service_temperature();
 };
 MANAGER_METHODS

@@ -55,6 +55,11 @@ struct Motor {
     float target=0;
     VBDriveStatus status=VBDriveStatus::NOMINAL;
     bool is_on() const { return on; }
+    bool holding=false;
+    bool startup_hold_current() const {return on && holding;}
+    bool startup_servo(uint8_t type,float value,bool indexed,uint8_t) {
+        return holding && type==7 && value==0 && !indexed;
+    }
     VBDriveStatus get_status() const { return status; }
     bool set_servo_command(uint8_t type,float value,bool,uint8_t) {
         if (!valid || type>6 || !std::isfinite(value)) return false;
@@ -89,9 +94,9 @@ int main() {
         foc_cycle_sync.set_mode(SyncMode::Immediate);
         foc_cycle_sync.start_immediate_watchdog(999);
     };
-    auto send=[&](uint8_t sender=42,float value=.25f,bool index=false) {
+    auto send=[&](uint8_t sender=42,float value=.25f,bool index=false,uint8_t type=3) {
         voltbro_foc_Servo_1_0 msg{};
-        msg.control_type=3; msg.set_point_value=value;
+        msg.control_type=type; msg.set_point_value=value;
         msg.command_idx.count=index ? 1 : 0; msg.command_idx.elements[0]=17;
         uint8_t data[voltbro_foc_Servo_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_]{};
         size_t n=sizeof(data); assert(voltbro_foc_Servo_1_0_serialize_(&msg,data,&n)==0);
@@ -99,6 +104,10 @@ int main() {
         transfer.payload=data; transfer.payload_size=n;
         servo.accept(&transfer);
     };
+    reset(); motor.holding=true; timer.CNT=sink.tick=1400; send(42,0,false,7);
+    assert(!foc_cycle_sync.immediate_watchdog_expired(1899,false));
+    timer.CNT=sink.tick=1500; send(42,0,true,7);
+    assert(foc_cycle_sync.immediate_watchdog_expired(1900,false));
     reset(); send();
     assert(motor.accepted==1 && motor.target==.25f);
     assert(!foc_cycle_sync.immediate_watchdog_expired(1499,false));

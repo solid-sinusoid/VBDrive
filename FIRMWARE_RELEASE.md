@@ -2,11 +2,16 @@
 
 ## Deployed source baseline
 
-The fork's Servo/Immediate-only/TIM3 baseline reproduces the application
-read back on J1–J6 on 2026-11-20: GetInfo CRC-64 `ff05b9c55dcce007`,
-app HEX SHA-256 `c232a13c1e35a2e15e2b4aaed281092ebdc98d84e717115a51616e7d28b10dc7`.
+The 007 startup-capture build reproduces the archived 2026-11-22 application
+HEX (SHA-256 `badabadbad52d6ecfc0fdb9bdd80e8f088a8542f60e519b1fba8862ba2e2664f`).
+Its CRC-64 `2c497fa508469abf` matches the recorded GetInfo responses from
+J1–J6. The CRC covers `[0x08003000, 0x0801f800)`, excluding VBBoot and EEPROM.
+The earlier Servo TIM3 build at `ba93c20` has CRC-64 `ff05b9c55dcce007`.
+
 Build the `VBDrive.elf` target with the Release preset, pinned submodules,
-Arm GNU Toolchain 14.3.Rel1, Nunavut 2.3.1 and the CMSIS archive
+Arm GNU Toolchain 14.3.Rel1 and Nunavut 2.3.1. A recursive clone also needs
+the [CMSIS archive from STM32CubeG4 1.6.1](https://raw.githubusercontent.com/STMicroelectronics/STM32CubeG4/1e6984e6cdeb9e5c01f5badbfd18e5cf4345d02f/Drivers/CMSIS/DSP/Lib/GCC/libarm_cortexM4lf_math.a)
+at
 `Drivers/CMSIS/DSP/Lib/GCC/libarm_cortexM4lf_math.a` (SHA-256
 `8ea78dc0a463f4c5d196887c1a36ce8d5ff141e9ffcded4ad1a50a22c72f6e9d`).
 Use `tests/firmware_identity.py` to check the built app CRC without opening CAN.
