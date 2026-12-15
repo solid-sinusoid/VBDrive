@@ -88,6 +88,7 @@ struct FOC : BLDCController {
     FOCTarget foc_target;
     PIDRegulator q_reg, d_reg, servo_pos_reg, servo_vel_reg;
     float servo_torque();
+    float tick() { ++control_tick; return servo_torque(); }
     float servo_period() {
         float result=0;
         for(int i=0;i<5;++i) { ++control_tick; result=servo_torque(); }
@@ -232,10 +233,43 @@ float clipped_current(FOC& motor,float i_q_set) {
 '''
 source += r'''
 float integral(const PIDRegulator& regulator) { return regulator.get_integral_error() * regulator.get_config().ki; }
-void near(float actual, float expected, float tolerance=1e-5f) { assert(std::fabs(actual-expected)<tolerance); }
+void near(float actual, float expected, float tolerance=1e-5f) {
+    if (!(std::fabs(actual-expected)<tolerance)) std::fprintf(stderr,"actual=%g expected=%g\n",actual,expected);
+    assert(std::fabs(actual-expected)<tolerance);
+}
 FOC* interrupted_motor=nullptr;
 void foc_interrupt() { ++interrupted_motor->control_tick; interrupted_motor->servo_torque(); }
 int main() {
+    // At 40 kHz command and feedback rates, position samples only ticks 1, 6, 11.
+    for (bool paired : {false,true}) {
+        FOC rate;
+        rate.update_servo_config(SetPointType::POSITION,{.kp=1,.ki=2,.kd=1});
+        for (int i=1;i<=11;++i) {
+            assert(rate.set_servo_command(paired ? 0x80 : POSITION_DIRECT,float(i),paired,0));
+            rate.shaft_velocity=.5f*i;
+            const float p=i<6 ? 1 : i<11 ? 6 : 11;
+            const float integral_expected=paired ? (i-1)/5*.00125f : (i<6 ? 0 : i<11 ? 6 : 17)*2*5*rate.T;
+            near(rate.tick(),.5f*p+integral_expected);
+            near(integral(rate.servo_pos_reg),integral_expected);
+        }
+        rate.drive_runtime_config.current_limit=.25f;
+        near(rate.tick(),.125f);
+        rate.drive_runtime_config.current_limit=30;
+        near(rate.tick(),.125f);
+        rate.update_servo_config(SetPointType::POSITION,{.kp=.25f});
+        near(rate.tick(),2.75f);
+        assert(rate.set_foc_point({}));
+        assert(rate.set_servo_command(POSITION_DIRECT,-1));
+        near(rate.tick(),-.25f);
+    }
+    FOC expiry;
+    expiry.update_servo_config(SetPointType::POSITION,{.ki=1000,.kd=1});
+    assert(expiry.set_servo_command(0x83,.5f,true,0xe8));
+    near(expiry.tick(),1);
+    for (int i=2;i<400;++i) expiry.tick();
+    near(integral(expiry.servo_pos_reg),79*.00125f);
+    near(expiry.tick(),399*expiry.T*10); // Forced update after four intervals, dq becomes zero.
+    near(expiry.servo_period(),404*expiry.T*10);
     auto& pair=wire::drive;
     assert(pair.start()==HAL_OK);
     wire::ServoSub sub(0,3408);
@@ -262,10 +296,8 @@ int main() {
     near(pair.servo_period(),1); // Same velocity byte, new q, P only.
     pair.control_tick=UINT32_MAX-200;
     assert(send_pair(0x83,0xe8));
-    pair.control_tick+=399;
-    near(pair.servo_torque(),0);
-    ++pair.control_tick;
-    near(pair.servo_torque(),-3); // No refresh for 10 ms: hold q with damping.
+    for (int i=1;i<400;++i) near(pair.tick(),0);
+    near(pair.tick(),-3); // No refresh for 10 ms: hold q with damping.
     assert(send_pair(0x83,0xe8));
     near(pair.servo_period(),0);
     assert(send_pair(0xfc,0x18));
@@ -276,11 +308,12 @@ int main() {
     pair.update_servo_config(SetPointType::POSITION,{.ki=1000});
     assert(send_pair(0x80,0));
     pair.shaft_angle=0;
+    near(pair.tick(),0);
     near(pair.servo_period(),.00125f);
     for(int i=0;i<1000;++i) pair.servo_period();
     near(integral(pair.servo_pos_reg),1);
     pair.drive_runtime_config.user_torque_limit=.25f;
-    near(pair.servo_period(),.25f);
+    near(pair.tick(),.25f);
     near(integral(pair.servo_pos_reg),.25f);
     pair.shaft_angle=1;
     near(pair.servo_period(),.24875f);
@@ -290,6 +323,7 @@ int main() {
     pair.update_servo_config(SetPointType::POSITION,{.kp=2,.ki=1000,.kd=3});
     pair.shaft_angle=0;
     assert(send_pair(0x80,0));
+    near(pair.tick(),.25f);
     near(pair.servo_period(),.25f); // P alone saturates: block further positive I.
     near(integral(pair.servo_pos_reg),0);
     pair.drive_runtime_config.user_torque_limit=5;
@@ -319,10 +353,9 @@ int main() {
                     near(transition.servo_torque(),retained);
                 }
                 assert(transition.set_servo_command(mode,0));
-                // Zero error at entry, then four samples at +0.5 rad. Only these belong to legacy I.
-                for (int tick=1;tick<=5;++tick) {
-                    ++transition.control_tick;
-                    near(transition.servo_torque(),retained+(tick==5 ? .05f : 0.f));
+                // First legacy sample has no history; five intervals later use only the new error.
+                for (int tick=1;tick<=6;++tick) {
+                    near(transition.tick(),retained+(tick==6 ? .0625f : 0.f));
                     transition.shaft_angle=-.5f;
                 }
             }
@@ -377,6 +410,7 @@ int main() {
     separate.update_servo_config(SetPointType::POSITION,{.kp=2});
     near(separate.servo_period(),2);
     separate.update_servo_config(SetPointType::POSITION,{.ki=4});
+    near(separate.tick(),0);
     near(separate.servo_period(),.0005f); near(separate.servo_period(),.001f);
     separate.update_servo_config(SetPointType::POSITION,{.kd=3});
     near(separate.servo_period(),-.75f);
@@ -390,6 +424,7 @@ int main() {
     motor.update_servo_config(SetPointType::POSITION, {.kp=2, .ki=4, .kd=3});
     assert(motor.set_angle_point(2));
     motor.shaft_angle=1; motor.shaft_velocity=.5f;
+    near(motor.tick(),.5f);
     near(motor.servo_period(), .5005f);
     near(integral(motor.servo_pos_reg), .0005f);
     assert(motor.set_angle_point(3));
@@ -434,6 +469,7 @@ int main() {
     motor.drive_runtime_config.current_limit=30;
     motor.update_servo_config(SetPointType::POSITION,{.ki=4,.kd=1});
     motor.servo_pos_reg.set_integral_error((2) / motor.servo_pos_reg.get_config().ki); motor.shaft_velocity=-4;
+    near(motor.tick(),2);
     near(motor.servo_period(),2); assert(integral(motor.servo_pos_reg)<2); // Unwind despite saturation.
     motor.set_voltage_point(0); near(integral(motor.servo_pos_reg),0); near(integral(motor.servo_vel_reg),0);
     motor.set_foc_point({.torque=1}); motor.set_angle_point(0); near(motor.foc_target.torque,0);
@@ -562,7 +598,7 @@ int main() {
     }
     VBDrive device;
     device.update_servo_config(SetPointType::POSITION,{.kp=1,.ki=1});
-    device.start(); device.set_angle_point(1); device.servo_period();
+    device.start(); device.set_angle_point(1); near(device.tick(),1); device.servo_period();
     assert(integral(device.servo_pos_reg)>0);
     device.stop(); assert(!device._is_on && !device.bridge_enabled);
     assert(device.gate_driver.standby_requests==0);
@@ -572,6 +608,8 @@ int main() {
     device.start(); assert(device._is_on && device.bridge_enabled);
     assert(device.point_type==SetPointType::VOLTAGE); near(device.target,0);
     near(integral(device.servo_pos_reg),0);
+    device.set_angle_point(-1);
+    near(device.tick(),-1);
     FOC generated;
     ServoInputConfig input_config; input_config.input_bandwidth=10;
     assert(generated.set_servo_input_config(input_config));
@@ -618,20 +656,35 @@ int main() {
     near(live_limit.get_integral_error(),.05f);
     near(live_limit.regulation_with_derivative(0,.000025f,-10,10,0,false),.1f);
 
-    // Five changing errors are integrated exactly once; P reacts every tick.
+    // Velocity PI still samples all five errors and reacts every tick.
     FOC divided;
-    divided.update_servo_config(SetPointType::POSITION,{.kp=1,.ki=2});
-    divided.set_angle_point(1);
+    divided.update_servo_config(SetPointType::VELOCITY,{.kp=1,.ki=2});
+    divided.set_velocity_point(1);
     float sum=0;
     for(int i=1;i<=5;++i) {
         divided.target=float(i); sum+=i;
         const float response=divided.servo_torque();
         near(response,float(i)+(i==5 ? 2*sum*divided.T : 0));
     }
-    near(integral(divided.servo_pos_reg),2*sum*divided.T);
+    near(integral(divided.servo_vel_reg),2*sum*divided.T);
     divided.set_foc_point({}); assert(divided.servo_integral_ticks==0);
 
     // 5 kHz reference is held over exactly eight 40 kHz calls.
+    for (auto mode : {POSITION_FILTER,POSITION_POLY}) {
+        FOC planned;
+        planned.update_servo_config(SetPointType::POSITION,{.kp=1});
+        planned.servo_input_config={.input_bandwidth=10,.velocity_limit=2,.acceleration_limit=3,.deceleration_limit=3};
+        assert(planned.set_servo_command(POSITION_DIRECT,1));
+        near(planned.tick(),1);
+        assert(planned.set_servo_command(mode,0));
+        for (int i=0;i<16;++i) {
+            planned.shaft_angle=-float(i);
+            near(planned.tick(),float((i/5)*5));
+            assert(planned.servo_reference_ticks==7-i%8);
+        }
+        assert(planned.set_servo_command(POSITION_DIRECT,-10));
+        near(planned.tick(),5);
+    }
     FOC cadence;
     cadence.servo_input_config.velocity_ramp_rate=2;
     assert(cadence.set_servo_command(ServoControlType::VELOCITY_RAMP,1));
@@ -796,6 +849,7 @@ int main() {
     }
 
     VBDrive capture;
+    capture.update_servo_config(SetPointType::POSITION,{.kp=1});
     capture.drive_runtime_config.user_position_lower_limit=-1;
     capture.drive_runtime_config.user_position_upper_limit=1;
     capture.shaft_angle=1.06f;
@@ -803,10 +857,16 @@ int main() {
     capture.shaft_angle=1.04f;
     assert(capture.start_guarded(capture.stop_generation,nullptr,true)==HAL_OK && capture.startup_hold_current());
     assert(capture.target==capture.get_angle() && capture.point_type==SetPointType::POSITION);
+    capture.shaft_angle=1;
+    near(capture.tick(),.04f);
+    capture.shaft_angle=.95f;
+    for (int i=0;i<4;++i) near(capture.tick(),.04f);
+    near(capture.tick(),.09f);
     assert(capture.startup_servo(7,0,false,0) && !capture.startup_servo(7,0,true,1));
     assert(!capture.startup_servo(VELOCITY_DIRECT,1,false,0));
     assert(!capture.startup_servo(0x83,.9f,true,0xe8));
     assert(capture.startup_servo(POSITION_DIRECT,.9f,false,0) && !capture.startup_hold_current());
+    near(capture.tick(),-.05f);
     assert(!capture.startup_servo(7,0,false,0));
     capture.stop();
 
