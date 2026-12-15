@@ -460,6 +460,7 @@ int main() {
     motor.shaft_angle=0; motor.shaft_velocity=0;
     for (float sign : {-1.f,1.f}) {
         motor.servo_pos_reg.set_integral_error((0) / motor.servo_pos_reg.get_config().ki); motor.set_angle_point(sign);
+        if (sign < 0) near(motor.tick(),-2); // First sample after the gain change has dt=0.
         near(motor.servo_period(),2*sign); near(integral(motor.servo_pos_reg),0);
     }
     motor.servo_pos_reg.set_integral_error((2) / motor.servo_pos_reg.get_config().ki); motor.set_angle_point(-.01f);
@@ -565,6 +566,7 @@ int main() {
     rated_current.drive_info.max_current=2;
     rated_current.update_servo_config(SetPointType::POSITION,{.kp=100,.ki=1});
     assert(rated_current.set_angle_point(1));
+    near(rated_current.tick(),1); // Entry torque: 2 A at 0.5 Nm/A, before integration.
     near(servo_current(rated_current),2); // Rated current overrides larger runtime limits.
     near(integral(rated_current.servo_pos_reg),0); // Saturation suppresses integration.
     rated_current.drive_info.max_current=100;
