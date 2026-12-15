@@ -131,6 +131,11 @@ add_compile_definitions(
 
 add_subdirectory(cmake/stm32cubemx)
 
+option(VBDRIVE_EEPROM_SERVICE "Enable the standalone EEPROM service target" OFF)
+if(VBDRIVE_EEPROM_SERVICE)
+    include(Service/service.cmake)
+endif()
+
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 

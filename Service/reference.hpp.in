@@ -1,0 +1,3 @@
+constexpr int approval = eeprom::approval_index({{@uid@}, "@digest@"});
+static_assert(approval >= 0, "Unapproved EEPROM UID/reference pair");
+constexpr uint8_t reference[] = {@image@};

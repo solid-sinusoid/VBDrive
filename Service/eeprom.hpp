@@ -2,10 +2,29 @@
 
 #include <cstdint>
 #include <cstring>
+#include <array>
+#include <string_view>
 
 namespace eeprom {
 constexpr unsigned size = 8768;
-constexpr uint8_t j1[12] = {0x5e,0,0x22,0,2,0x50,0x52,0x46,0x31,0x30,0x30,0x20};
+struct Approval {
+    std::array<uint8_t, 12> uid;
+    std::string_view sha256;
+};
+constexpr Approval approvals[] = {
+    {{0x5e,0,0x22,0,2,0x50,0x52,0x46,0x31,0x30,0x30,0x20},
+     "ceaaa3eb6cf7d62c11265df83397ce8fdc013836c0ef4b5cc420967fbbeaafba"}
+};
+
+consteval int approval_index(Approval candidate) {
+    int i = 0;
+    for (auto& pair : approvals) {
+        if (pair.uid == candidate.uid && pair.sha256 == candidate.sha256) return i;
+        ++i;
+    }
+    return -1;
+}
+
 enum Op : uint8_t { Status = 1, Read, Prepare, Confirm, Reset };
 enum Result : uint8_t {
     Ok, ReadOnly, Ready, AlreadyValid, Repaired,
@@ -27,8 +46,9 @@ struct Response {
 };
 static_assert(sizeof(Request) == 32 && sizeof(Response) == 64);
 
-template<class IO, bool repair>
+template<class IO, bool repair, int index = 0>
 class Service {
+    static constexpr auto target = approvals[index].uid;
     IO& io;
     const uint8_t* reference;
     Result state;
@@ -78,7 +98,7 @@ class Service {
         if constexpr (!repair) {
             return WriteDisabled;
         } else {
-            if (memcmp(io.uid, j1, sizeof j1)) return WriteDisabled;
+            if (memcmp(io.uid, target.data(), target.size())) return WriteDisabled;
             if (q.op == Prepare) {
                 state = inspect();
                 if (state == Ready) {
@@ -104,7 +124,8 @@ public:
     explicit Service(IO& device) requires (!repair)
         : io(device), reference(nullptr), state(ReadOnly) {}
     Service(IO& device, const uint8_t (&ref)[size]) requires repair
-        : io(device), reference(ref), state(memcmp(io.uid, j1, sizeof j1) ? ReadOnly : Ok) {}
+        : io(device), reference(ref),
+          state(memcmp(io.uid, target.data(), target.size()) ? ReadOnly : Ok) {}
 
     void expire() {
         if (state == Ready && io.millis() - armed_at >= 10000U) state = NotArmed;

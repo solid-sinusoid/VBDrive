@@ -7,7 +7,7 @@ struct Fake {
     uint8_t bytes[8768]{};
     uint32_t now = 0;
     int writes = 0, fail = -1;
-    bool corrupt = false, write_error = false;
+    bool corrupt = false, write_error = false, readback_error = false;
     uint64_t nonce = 100;
     uint32_t millis() { return now; }
     uint64_t random_token() { return ++nonce; }
@@ -20,11 +20,15 @@ struct Fake {
         ++writes;
         bytes[0] = 0x67;
         if (corrupt) bytes[8767] ^= 1;
+        if (readback_error) fail = 8767;
         return !write_error;
     }
 };
 
 int main() {
+    static_assert(eeprom::approval_index(eeprom::approvals[0]) == 0);
+    static_assert(eeprom::approval_index({eeprom::approvals[0].uid, "bad"}) == -1);
+    static_assert(eeprom::approval_index({{}, eeprom::approvals[0].sha256}) == -1);
     Fake io;
     for (int i = 1; i < 8768; ++i) io.bytes[i] = i;
     io.bytes[0] = 0x67;
@@ -55,6 +59,10 @@ int main() {
     q.version++;
     assert(!service.handle(q, r));
     q.version--;
+    q.status = 1;
+    call(service, 3, 0x80);
+    q.status = 0;
+    call(service, 99, 0x80);
     call(reader, 1, 1);
     call(reader, 3, 0x86);
     call(reader, 4, 0x86);
@@ -81,6 +89,11 @@ int main() {
     call(service, 3, 0x83);
     io.bytes[8767]--;
     auto token = call(service, 3, 2);
+    --q.seq;
+    call(service, 4, 0x84, token);
+    token = call(service, 3, 2);
+    eeprom::Service<Fake, true> restarted{io, ref};
+    call(restarted, 4, 0x84, token);
     assert(call(service, 1, 2) == token);
     call(service, 4, 0x84, token+1);
     call(service, 4, 0x84, token);
@@ -121,4 +134,11 @@ int main() {
     call(service, 4, 0x82, token);
     call(service, 3, 3);
     assert(io.writes == 3);
+    io.bytes[0] = 0xa0;
+    io.write_error = false;
+    io.readback_error = true;
+    token = call(service, 3, 2);
+    call(service, 4, 0x82, token);
+    call(service, 4, 0x84, token);
+    assert(io.writes == 4);
 }
