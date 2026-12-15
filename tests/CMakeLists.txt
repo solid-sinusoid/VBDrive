@@ -60,3 +60,9 @@ add_test(NAME synchronized_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT
 add_test(NAME cyphal_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_lifecycle.py)
 add_test(NAME cyphal_subjects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_subjects.py)
 add_test(NAME servo_can_guard COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/servo_can_guard.py)
+
+add_executable(test_eeprom_service eeprom_service.cpp)
+target_compile_features(test_eeprom_service PRIVATE cxx_std_20)
+target_compile_options(test_eeprom_service PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME eeprom_service COMMAND test_eeprom_service)
+add_test(NAME eeprom_recovery_host COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/eeprom_recovery_host.py)
