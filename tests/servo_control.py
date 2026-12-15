@@ -30,6 +30,9 @@ source = r'''
 #include <cstdint>
 #include <utility>
 #include <limits>
+#include <voltbro/foc/Servo_1_0.h>
+#include <libcanard/canard.h>
+#include "foc_cycle_sync.hpp"
 #include "voltbro/math/regulators/pid.hpp"
 #define SERVO_REFERENCE_TRACE
 #include "voltbro/profiling.hpp"
@@ -104,6 +107,8 @@ unsigned HAL_GetTick() { return 100; }
 #define __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(timer) bridge_enabled=false
 #define __HAL_TIM_MOE_ENABLE(timer) bridge_enabled=true
 struct VBDrive : FOC {
+    bool is_on() const { return _is_on; }
+    VBDriveStatus get_status() const { return thermal_status; }
     bool _is_on=false, bridge_enabled=false, startup_holding=false;
     uint32_t stop_generation=0;
     struct Sensor { bool healthy() const { return true; } } encoder, inductive_sensor;
@@ -129,6 +134,36 @@ source += function(vbdrive, "HAL_StatusTypeDef start() override")
 source += function(vbdrive, "HAL_StatusTypeDef start_guarded(")
 source += function((BASE / "bldc.cpp").read_text(), "HAL_StatusTypeDef BLDCController::set_state(bool state)").replace("BLDCController::", "")
 source += "};\n"
+interface = (ROOT / "App/communications/cyphal/interface.hpp").read_text()
+source += r'''
+namespace wire {
+#define VBDRIVE_PROFILE_HANDLER(stats)
+#define VBDRIVE_PROFILE_RESULT(kind, accepted)
+using InterfacePtr=int;
+template<class T> struct AbstractSubscription {
+    AbstractSubscription(int,CanardPortID) {}
+    virtual void handler(const T&,CanardRxTransfer*)=0;
+    virtual void accept(CanardRxTransfer*)=0;
+};
+VBDrive drive;
+auto get_motor() { return &drive; }
+struct Manager { bool is_app_running() const { return true; } };
+Manager get_app_manager() { return {}; }
+struct Interface {
+    uint32_t receipt=1000;
+    bool received_after_tick(uint32_t& tick,bool) { tick=receipt; return true; }
+} bus;
+auto get_interface() { return &bus; }
+struct Timer { uint32_t tick; bool wrap_pending; };
+Timer immediate_timer_snapshot() { return {bus.receipt+1,false}; }
+FocCycleSync foc_cycle_sync{SyncMode::Immediate};
+void reset_foc_cycle_session() { foc_cycle_sync.reset_session(); }
+unsigned errors=0;
+void record_invalid_command() { ++errors; }
+'''
+source += function((ROOT / "App/state_manager/state_manager.cpp").read_text(), "bool apply_servo_command(")
+source += interface[interface.index("class ServoSub:"):interface.index("// NOTE: underlying CanardRxSubscriptions")]
+source += "}\n"
 source += r'''
 enum class CommandState { RUNNING,NOT_CALIBRATED };
 struct CalibrationData { static constexpr unsigned TYPE_ID=1;unsigned type_id=1;bool was_calibrated=false; } calibration_data;
@@ -201,6 +236,75 @@ void near(float actual, float expected, float tolerance=1e-5f) { assert(std::fab
 FOC* interrupted_motor=nullptr;
 void foc_interrupt() { ++interrupted_motor->control_tick; interrupted_motor->servo_torque(); }
 int main() {
+    auto& pair=wire::drive;
+    assert(pair.start()==HAL_OK);
+    wire::ServoSub sub(0,3408);
+    pair.update_servo_config(SetPointType::POSITION,{.kp=2,.kd=3});
+    pair.shaft_angle=.5f; pair.shaft_velocity=1;
+    auto send_pair=[&](uint8_t type,uint8_t low) {
+        wire::bus.receipt+=20;
+        uint8_t bytes[]={type,0,0,0,0x3f,1,low};
+        CanardRxTransfer transfer{};
+        transfer.metadata.remote_node_id=42;
+        transfer.payload=bytes; transfer.payload_size=sizeof(bytes);
+        const auto before=wire::errors;
+        sub.accept(&transfer);
+        return wire::errors==before;
+    };
+    assert(send_pair(0x83,0xe8));
+    near(pair.servo_period(),0);
+    pair.drive_runtime_config.user_speed_limit=1;
+    assert(!send_pair(0x83,0xe9));
+    assert(!pair.set_servo_command(0x80,.5f));
+    assert(!pair.set_servo_command(0x80,NAN,true,0));
+    near(pair.servo_period(),0);
+    assert(pair.set_servo_command(0x83,1,true,0xe8));
+    near(pair.servo_period(),1); // Same velocity byte, new q, P only.
+    pair.control_tick=UINT32_MAX-200;
+    assert(send_pair(0x83,0xe8));
+    pair.control_tick+=399;
+    near(pair.servo_torque(),0);
+    ++pair.control_tick;
+    near(pair.servo_torque(),-3); // No refresh for 10 ms: hold q with damping.
+    assert(send_pair(0x83,0xe8));
+    near(pair.servo_period(),0);
+    assert(send_pair(0xfc,0x18));
+    near(pair.servo_period(),-6);
+    assert(pair.set_servo_command(3,.5f,true,0x18));
+    near(pair.servo_period(),-3);
+    pair.shaft_velocity=0;
+    pair.update_servo_config(SetPointType::POSITION,{.ki=1000});
+    assert(send_pair(0x80,0));
+    pair.shaft_angle=0;
+    near(pair.servo_period(),.00125f);
+    for(int i=0;i<1000;++i) pair.servo_period();
+    near(integral(pair.servo_pos_reg),1);
+    pair.drive_runtime_config.user_torque_limit=.25f;
+    near(pair.servo_period(),.25f);
+    near(integral(pair.servo_pos_reg),.25f);
+    pair.shaft_angle=1;
+    near(pair.servo_period(),.24875f);
+    assert(pair.set_foc_point({}));
+    near(integral(pair.servo_pos_reg),0);
+    assert(!pair.servo_command);
+    pair.update_servo_config(SetPointType::POSITION,{.kp=2,.ki=1000,.kd=3});
+    pair.shaft_angle=0;
+    assert(send_pair(0x80,0));
+    near(pair.servo_period(),.25f); // P alone saturates: block further positive I.
+    near(integral(pair.servo_pos_reg),0);
+    pair.drive_runtime_config.user_torque_limit=5;
+    pair.drive_runtime_config.user_angle_direction=-1;
+    pair.shaft_velocity=-.5f;
+    assert(send_pair(0x83,0xe8));
+    near(pair.servo_period(),1.f+1.5f+.00125f); // P + D + I in output coordinates.
+    near(integral(pair.servo_pos_reg),.00125f);
+    assert(!send_pair(0xc0,0)); // Configured speed bound.
+    pair.drive_runtime_config.user_speed_limit=NAN;
+    assert(send_pair(0xc0,0)); near(pair.servo_command->velocity,-16.384f);
+    assert(send_pair(0xbf,255)); near(pair.servo_command->velocity,16.383f);
+    assert(!wire::foc_cycle_sync.immediate_watchdog_expired(wire::bus.receipt+499));
+    assert(wire::foc_cycle_sync.immediate_watchdog_expired(wire::bus.receipt+500));
+    assert(pair.stop()==HAL_OK && !pair.servo_command && !pair.is_on());
     // Staging a target must not publish it or clear the active controller state.
     FOC staged;
     assert(staged.set_angle_point(.3f));
@@ -678,6 +782,7 @@ int main() {
     assert(capture.target==capture.get_angle() && capture.point_type==SetPointType::POSITION);
     assert(capture.startup_servo(7,0,false,0) && !capture.startup_servo(7,0,true,1));
     assert(!capture.startup_servo(VELOCITY_DIRECT,1,false,0));
+    assert(!capture.startup_servo(0x83,.9f,true,0xe8));
     assert(capture.startup_servo(POSITION_DIRECT,.9f,false,0) && !capture.startup_hold_current());
     assert(!capture.startup_servo(7,0,false,0));
     capture.stop();
@@ -734,5 +839,8 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="vbdrive-servo-") as temporary:
     path = Path(temporary)
     (path / "test.cpp").write_text(source)
-    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-I"+str(ROOT / "Drivers/libvoltbro"), str(path / "test.cpp"), "-o", str(path / "test")], check=True)
+    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-I"+str(ROOT / "Drivers/libvoltbro"),
+                    "-I"+str(ROOT / "build/Release/cyphal_types/c"), "-I"+str(ROOT / "Drivers/libcxxcanard/libs"),
+                    "-I"+str(ROOT / "App"), str(ROOT / "App/foc_cycle_sync.cpp"),
+                    str(path / "test.cpp"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)
