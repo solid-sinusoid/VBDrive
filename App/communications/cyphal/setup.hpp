@@ -151,22 +151,24 @@ void cyphal_error_handler() {
     delay_cyphal_until_millis = millis_32() + DELAY_ON_ERROR_MS;
 }
 
-void restart_cyphal() {
-    // Clear all queued messages, again, just in case
-    cyphal_interface->clear_queue();
-
+void send_diagnostic(const char* text) {
     static CanardTransferID record_transfer_id = 0;
-    DiagnosticRecord record;
+    DiagnosticRecord record{};
     record.severity.value = uavcan_diagnostic_Severity_1_0_ERROR;
-    sprintf(reinterpret_cast<char*>(record.text.elements), "cyphal_error_handler was called internally");
-    record.text.count = strlen((char*)record.text.elements);
+    record.text.count = strnlen(text, sizeof(record.text.elements));
+    memcpy(record.text.elements, text, record.text.count);
 
     cyphal_interface->send_msg(
         &record,
         uavcan_diagnostic_Record_1_1_FIXED_PORT_ID_,
         &record_transfer_id
     );
+}
 
+void restart_cyphal() {
+    // Clear all queued messages, again, just in case
+    cyphal_interface->clear_queue();
+    send_diagnostic("cyphal_error_handler was called internally");
     delay_cyphal_until_millis = 0;
     _is_cyphal_on = true;
 }

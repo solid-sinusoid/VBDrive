@@ -13,6 +13,11 @@ program = r'''
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <cstring>
+#include "disable_diagnostics.hpp"
+#include <uavcan/diagnostic/Record_1_1.h>
+MotorDisableDiagnostics motor_disable_diagnostics;
+using DiagnosticRecord=uavcan_diagnostic_Record_1_1;
 #include <voltbro/foc/state_simple_1_0.h>
 #include <voltbro/foc/state_simple_2_0.h>
 using millis=uint32_t;
@@ -39,6 +44,13 @@ struct Inverter {
     float get_busV(){return 24;}
 } motor_inverter;
 struct Sink {
+    unsigned errors=0;
+    void send_msg(DiagnosticRecord* msg,unsigned port,CanardTransferID* tid){
+        assert(port==uavcan_diagnostic_Record_1_1_FIXED_PORT_ID_);
+        assert(msg->severity.value==uavcan_diagnostic_Severity_1_0_ERROR);
+        assert((*tid)++==errors++);
+        assert(msg->text.count==14 && !memcmp(msg->text.elements,"diag.disable=2",14));
+    }
     std::vector<uint64_t> times;
     voltbro_foc_state_simple_2_0 last{};
     void send_msg(voltbro_foc_state_simple_2_0* msg,unsigned port,CanardTransferID*,uint64_t=0){
@@ -46,7 +58,11 @@ struct Sink {
     }
 } sink;
 auto get_interface(){return &sink;}
-''' + text[start:end] + r'''
+auto cyphal_interface=&sink;
+'''
+setup = (root / 'App/communications/cyphal/setup.hpp').read_text()
+program += setup[setup.index('void send_diagnostic('):setup.index('void restart_cyphal()')]
+program += text[start:end] + r'''
 void report(uint32_t ms){now_us=uint64_t(ms)*1000;in_loop_reporting(ms);}
 int main(){
     for(uint32_t ms=0;ms<=20;++ms) report(ms);
@@ -77,13 +93,21 @@ int main(){
     motor_inverter.stator=25;report(17);
     assert(sink.last.stator_temp.kelvin>368.14f);
     motor_inverter.stator=NAN;report(22);assert(std::isnan(sink.last.stator_temp.kelvin));
+    motor_disable_diagnostics.record(MotorDisableReason::RegisterStop);
+    report(27);assert(!sink.errors);
+    motor_disable_diagnostics.record(MotorDisableReason::SyncWatchdog);
+    motor_disable_diagnostics.record(MotorDisableReason::RegisterStop);
+    report(32);report(37);assert(sink.errors==1);
+    assert(motor_disable_diagnostics.packed_state()==0x301);
+    motor_disable_diagnostics.record(MotorDisableReason::SyncWatchdog);
+    report(42);assert(sink.errors==2);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='vbdrive-telemetry-') as directory:
     path = Path(directory)
     (path / 'test.cpp').write_text(program)
     subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
-                    '-I'+str(root/'build/Release/cyphal_types/c'),
+                    '-I'+str(root/'build/Release/cyphal_types/c'), '-I'+str(root/'App'),
                     str(path/'test.cpp'), '-o', str(path/'test')], check=True)
     subprocess.run([str(path/'test')], check=True)
 print('PASS: 200 Hz fresh telemetry, timer wrap, OFF current/torque and temperature reporting')

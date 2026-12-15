@@ -108,6 +108,14 @@ void in_loop_reporting(millis current_t) {
         static CanardTransferID state_transfer_id = 0;
         get_interface()->send_msg(&state_msg, FOC_STATE_PORT, &state_transfer_id, 1000);
         VBDRIVE_PROFILE_COUNT(state_messages_queued)
+        if (!is_on) {
+            const auto reason = motor_disable_diagnostics.take_pending();
+            if (reason != MotorDisableReason::None) {
+                char text[] = "diag.disable=0";
+                text[sizeof(text) - 2] += static_cast<unsigned>(reason);
+                send_diagnostic(text);
+            }
+        }
     }
 }
 

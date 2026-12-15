@@ -65,8 +65,17 @@ class MotorDisableDiagnostics {
 public:
     void record(const MotorDisableReason reason) noexcept
     {
+        // A subsequent register Off must not erase the cause before the main loop reports it.
+        if (reason != MotorDisableReason::RegisterStop) {
+            pending_.store(reason, std::memory_order_relaxed);
+        }
         reason_.store(static_cast<std::uint32_t>(reason), std::memory_order_release);
         count_.fetch_add(1U, std::memory_order_relaxed);
+    }
+
+    MotorDisableReason take_pending() noexcept
+    {
+        return pending_.exchange(MotorDisableReason::None, std::memory_order_relaxed);
     }
 
     MotorDisableReason reason() const noexcept
@@ -85,6 +94,7 @@ public:
     }
 
 private:
+    std::atomic<MotorDisableReason> pending_{MotorDisableReason::None};
     std::atomic<std::uint32_t> reason_{static_cast<std::uint32_t>(MotorDisableReason::None)};
     std::atomic<std::uint32_t> count_{0U};
 };
