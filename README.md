@@ -568,15 +568,24 @@ application-specific schema validation belongs to the application.
 
 ### Control scheduling
 
-FOC current regulation and Servo P/D run at 40 kHz. TIM1 Update triggers
+The nominal FOC rate is 40 kHz (`25 us` per tick). TIM1 Update triggers
 the ADC scans; internal CH4 compare starts FOC 4 us later (down-counting,
 80 MHz counter, ARR = 1999, CCR4 = 1679). PWM compare values take effect
 on the next Update. The shaft encoder is polled after control every ninth tick.
-Servo input generators
-advance at 5 kHz with `dt = 200 us`; the next reference is held for eight FOC
-ticks. Servo integral accumulates all five error samples and commits at 8 kHz
-(`125 us` per update), with anti-windup and per-tick output limiting.
-Cyphal receives one frame per main-loop pass and publishes fresh State at 1 kHz;
+Current regulation and MIT run every FOC tick. Servo input generators advance
+every eight ticks (5 kHz, `dt = 200 us`) and hold the reference between updates.
+
+The Servo position PID samples once every five ticks (8 kHz, `dt = 125 us`),
+including during startup capture. On mode entry, it runs immediately with
+`dt = 0`. New commands in the same mode preserve the schedule. If a nonzero
+`dq` expires after 10 ms, the PID sets `dq` to zero and runs immediately
+using the elapsed time since the last sample. Between samples, the controller
+holds torque and applies tighter limits to both torque and the integral each tick.
+
+The Servo velocity PI updates P every tick and commits I every five ticks
+using all five error samples. Both Servo loops use anti-windup.
+Cyphal receives one frame per main-loop pass and publishes fresh State at most
+once every 5 ms (nominally up to 200 Hz);
 overdue State samples are not replayed. Serial parsing also runs in the main
 loop, at most one command per millisecond. EEPROM saves, APPLY, calibration and
 restarts are maintenance operations outside the steady-state timing guarantee.
