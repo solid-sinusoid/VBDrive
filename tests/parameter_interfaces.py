@@ -27,6 +27,7 @@ STUB = r'''
 #include <string_view>
 #include <cstdint>
 #include <voltbro/utils.hpp>
+#include <voltbro/math/regulators/pid.hpp>
 #include <voltbro/motors/bldc/vbdrive/temperature.hpp>
 #include <voltbro/motors/bldc/foc/servo_control.hpp>
 #define HAL_UART_MODULE_ENABLED
@@ -86,7 +87,6 @@ struct DriveRuntimeConfig {
 };
 struct FOCTarget { float torque=0,angle=0,velocity=0,angle_kp=0,velocity_kp=0; };
 enum class SetPointType { POSITION, VELOCITY, TORQUE, VOLTAGE };
-struct PIDConfig { float kp=0, ki=0, kd=0; };
 inline void (*temperature_hook)()=nullptr;
 struct VBInverter {
     float mcu=30, stator=25;
@@ -98,6 +98,7 @@ struct VBDrive {
     struct { float torque_const=1.0f; } drive_info;
     __PRODUCTION_KT_SETTER__
     PIDConfig position, velocity;
+    PIDRegulator servo_pos_reg;
     PIDConfig get_servo_config(SetPointType type) const {return type==SetPointType::POSITION?position:velocity;}
     void update_servo_config(SetPointType type,PIDConfig config) {(type==SetPointType::POSITION?position:velocity)=config;}
     ServoInputConfig servo_input_config;

@@ -305,6 +305,29 @@ int main() {
     assert(!wire::foc_cycle_sync.immediate_watchdog_expired(wire::bus.receipt+499));
     assert(wire::foc_cycle_sync.immediate_watchdog_expired(wire::bus.receipt+500));
     assert(pair.stop()==HAL_OK && !pair.servo_command && !pair.is_on());
+    for (auto mode : {POSITION_DIRECT, POSITION_FILTER, POSITION_POLY}) {
+        for (int partial=1; partial<=4; ++partial) {
+            for (float retained : {0.f, 1.f}) {
+                FOC transition;
+                transition.update_servo_config(SetPointType::POSITION,{.ki=1000});
+                assert(transition.set_servo_input_config({.input_bandwidth=10,.velocity_limit=2,
+                    .acceleration_limit=3,.deceleration_limit=3}));
+                assert(transition.set_servo_command(0x80,.5f,true,0));
+                if (retained) for (int i=0;i<810;++i) transition.servo_period();
+                for (int i=0;i<partial;++i) {
+                    ++transition.control_tick;
+                    near(transition.servo_torque(),retained);
+                }
+                assert(transition.set_servo_command(mode,0));
+                // Zero error at entry, then four samples at +0.5 rad. Only these belong to legacy I.
+                for (int tick=1;tick<=5;++tick) {
+                    ++transition.control_tick;
+                    near(transition.servo_torque(),retained+(tick==5 ? .05f : 0.f));
+                    transition.shaft_angle=-.5f;
+                }
+            }
+        }
+    }
     // Staging a target must not publish it or clear the active controller state.
     FOC staged;
     assert(staged.set_angle_point(.3f));
