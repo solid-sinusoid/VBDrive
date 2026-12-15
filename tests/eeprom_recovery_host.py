@@ -4,6 +4,7 @@ import sys
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -56,6 +57,18 @@ class RecoveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.dump()
         self.assertEqual(self.bus.ops, [2])
+
+    def test_cli_receives_data_not_error_frames(self):
+        sock = MagicMock()
+        sock.send = self.bus.send
+        sock.recv = self.bus.recv
+        with patch.object(recovery.socket, "socket") as create, \
+                patch.object(sys, "argv", ["cli", "--uid", self.bus.uid.hex(), "status"]):
+            create.return_value.__enter__.return_value = sock
+            self.assertEqual(recovery.main(), 0)
+        mask = struct.unpack("=II", sock.setsockopt.call_args.args[2])[1]
+        self.assertFalse(mask & recovery.socket.CAN_ERR_FLAG)
+        self.assertEqual(mask & 0x9fffffff, 0x9fffffff)
 
     def test_confirm_once_and_verify(self):
         self.client.repair(self.reference, self.backup, lambda _: "REPAIR")

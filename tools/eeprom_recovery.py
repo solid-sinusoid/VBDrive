@@ -102,7 +102,9 @@ def main():
     uid = bytes.fromhex(args.uid)
     with socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as bus:
         bus.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_FD_FRAMES, 1)
-        bus.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_FILTER, struct.pack("=II", RX, 0xffffffff))
+        # CAN_ERR_FLAG in the mask selects error frames instead of data replies.
+        mask = socket.CAN_EFF_FLAG | socket.CAN_RTR_FLAG | socket.CAN_EFF_MASK
+        bus.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_FILTER, struct.pack("=II", RX, mask))
         bus.bind((args.channel,))
         client = Service(bus, uid)
         print(f"UID={uid.hex()}", flush=True)
