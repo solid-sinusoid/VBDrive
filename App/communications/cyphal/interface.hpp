@@ -89,6 +89,9 @@ void in_loop_reporting(millis current_t) {
     }
 
     static millis report_time = 0;
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+    static unsigned divider = 0;
+#endif
     static bool stator_temperature_initialized = false;
     static float filtered_stator_temperature_c = NAN;
     static millis last_stator_temperature_update_ms = 0;
@@ -132,11 +135,7 @@ void in_loop_reporting(millis current_t) {
         get_interface()->send_msg(&state_msg, FOC_STATE_PORT, &state_transfer_id, 1000);
         VBDRIVE_PROFILE_COUNT(state_messages_queued)
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
-        static unsigned divider = 0;
-        if (++divider == 4) {
-            divider = 0;
-            report_encoders(motor);
-        }
+        ++divider;
 #endif
         if (!is_on) {
             const auto reason = motor_disable_diagnostics.take_pending();
@@ -146,6 +145,12 @@ void in_loop_reporting(millis current_t) {
                 send_diagnostic(text);
             }
         }
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+    } else if (divider >= 4 && static_cast<millis>(current_t - report_time) >= 2U) {
+        // Keep encoder serialization out of the State frame's 1 ms transmit window.
+        divider = 0;
+        report_encoders(motor);
+#endif
     }
 }
 

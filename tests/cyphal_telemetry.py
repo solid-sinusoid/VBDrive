@@ -59,6 +59,10 @@ struct Sink {
 } sink;
 auto get_interface(){return &sink;}
 auto cyphal_interface=&sink;
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+std::vector<uint64_t> encoder_times;
+void report_encoders(Motor*) {encoder_times.push_back(now_us);}
+#endif
 '''
 setup = (root / 'App/communications/cyphal/setup.hpp').read_text()
 program += setup[setup.index('void send_diagnostic('):setup.index('void restart_cyphal()')]
@@ -67,6 +71,16 @@ void report(uint32_t ms){now_us=uint64_t(ms)*1000;in_loop_reporting(ms);}
 int main(){
     for(uint32_t ms=0;ms<=20;++ms) report(ms);
     assert((sink.times==std::vector<uint64_t>{5000,10000,15000,20000}));
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+    for(uint32_t ms=21;ms<=62;++ms) {report(ms);report(ms);}
+    assert((encoder_times==std::vector<uint64_t>{22000,42000,62000}));
+    assert(sink.times.size()==12);
+    for(unsigned i=0;i<12;++i) assert(sink.times[i]==5000*(i+1));
+    motor.on=false;
+    for(uint32_t ms=63;ms<=82;++ms) report(ms);
+    assert(encoder_times.size()==4 && encoder_times.back()==82000);
+    return 0;
+#endif
     report(100);report(100);report(101);report(104);
     assert(sink.times.size()==5 && sink.times.back()==100000);
     report(105);assert(sink.times.size()==6);
@@ -106,8 +120,9 @@ int main(){
 with tempfile.TemporaryDirectory(prefix='vbdrive-telemetry-') as directory:
     path = Path(directory)
     (path / 'test.cpp').write_text(program)
-    subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
-                    '-I'+str(root/'build/Release/cyphal_types/c'), '-I'+str(root/'App'),
-                    str(path/'test.cpp'), '-o', str(path/'test')], check=True)
-    subprocess.run([str(path/'test')], check=True)
+    for flags in ([], ['-DVBDRIVE_NCV_DIAGNOSTICS']):
+        subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', *flags,
+                        '-I'+str(root/'build/Release/cyphal_types/c'), '-I'+str(root/'App'),
+                        str(path/'test.cpp'), '-o', str(path/'test')], check=True)
+        subprocess.run([str(path/'test')], check=True)
 print('PASS: 200 Hz fresh telemetry, timer wrap, OFF current/torque and temperature reporting')
