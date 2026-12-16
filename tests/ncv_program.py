@@ -35,18 +35,23 @@ struct Fake {
         service=false; lower=false; last=counter=0;
     }
     unsigned reply() {
+        if(service && last) {
+            if(lost==77) return 0x21f5bb84; // J3 declined entry after operational traffic.
+            return (unsigned(ram[last])<<16) | ((counter&15)<<12) | 0x401 | (last<<1);
+        }
         bool bad = ram[7]!=0xfea6 || ram[12]!=0x2daf;
         unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : 123;
         return ncv::frame((value<<8)|((counter&15)<<4)|(last&3));
     }
     void send(unsigned word) {
         if (!service) {
-            if (word==0xfb3e) {service=true;return;}
+            if (word==0xfb3e) {assert(counter==0);service=true;++counter;return;}
             assert(ncv::frame(word>>8)==word);
             last=word>>8; ++counter; return;
         }
         int addr=(word>>10)&63, end=(word>>1)&63;
         switch ((word>>7)&7) {
+            case 4: last=addr;++counter;break;
             case 2: ram[addr]=word>>16; break;
             case 6:
                 ++programs;
@@ -104,7 +109,7 @@ int main(){
             assert(reboot.init() && chip.programs==writes);
         }else assert(!ok && !e.saved && !sensor.healthy());
     }
-    for(int fault : {0, 7, 12, 9, 22, 99}){
+    for(int fault : {0, 7, 12, 9, 22, 77, 99}){
         chip=Fake{};
         chip.mem[7]=2866;chip.mem[8]=4;chip.mem[12]=29696;
         chip.mem[14]=chip.mem[15]=65535;
@@ -119,7 +124,7 @@ int main(){
         assert(!sensor.run(data,true) && !sensor.run(data,false,true) && chip.writes==0);
         assert(data.error==0xff01);
         assert(sensor.run(data)==(fault==0));
-        assert(data.error==(fault==0 ? 0 : fault==7 ? 0xff07 : fault==12 ? 0xff0c : 0xff02));
+        assert(data.error==(fault==0 ? 0 : fault==7 ? 0xff07 : fault==12 ? 0xff0c : fault==77 ? 0xfe07 : 0xff02));
         assert(chip.writes==(fault==0 || fault==12 ? 2 : fault==7 ? 1 : 0));
         if(fault==0) {
             assert(chip.mem[7]==0xfea6 && chip.mem[12]==0x2daf);
