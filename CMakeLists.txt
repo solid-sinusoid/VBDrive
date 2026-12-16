@@ -181,6 +181,10 @@ add_compile_options(
 )
 
 option(VBDRIVE_COUNTERS_ONLY "Count FOC/commands/State in one-second windows without cycle profiling" OFF)
+option(VBDRIVE_NCV_DIAGNOSTICS "Read NCV77320 on boot and report paired encoder codes" OFF)
+if(VBDRIVE_NCV_DIAGNOSTICS)
+    target_compile_definitions(VBDrive PRIVATE VBDRIVE_NCV_DIAGNOSTICS)
+endif()
 option(VBDRIVE_CYPHAL_PROFILE "Measure Cyphal pacing without FOC section timing" OFF)
 option(VBDRIVE_FOC_PROFILE "Measure FOC cycle time, including in Release" OFF)
 if(VBDRIVE_COUNTERS_ONLY AND (VBDRIVE_CYPHAL_PROFILE OR VBDRIVE_FOC_PROFILE OR

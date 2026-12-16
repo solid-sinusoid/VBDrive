@@ -93,7 +93,29 @@ static void sensor_spi_fault() {
 
 // correct elec_offset will be set by apply_calibration
 AS5047P motor_encoder(GpioPin(SPI1_CS0_GPIO_Port, SPI1_CS0_Pin), &hspi1, false, 0, sensor_spi_fault);
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+struct DiagnosticSensor : InductiveSensor {
+    using InductiveSensor::InductiveSensor;
+    [[gnu::cold]] void capture() {
+        if (!has_started()) {
+            ncv_snapshot.error = 0xffff;
+            return;
+        }
+        HAL_Delay(20);
+        if (!ncv_snapshot.read([this](uint32_t tx) {
+            uint16_t hi = 0, lo = 0;
+            spi_cs.reset();
+            if (spi_transmit_command_receive(tx >> 16, hi))
+                spi_transmit_command_receive(static_cast<uint16_t>(tx), lo);
+            spi_cs.set();
+            return (uint32_t(hi) << 16) | lo;
+        })) spi_fault_latched.store(true);
+    }
+};
+DiagnosticSensor inductive_sensor(
+#else
 InductiveSensor inductive_sensor(
+#endif
     eeprom,
     IND_SENSOR_STATE_PLACEMENT,
     &hspi3,
@@ -290,7 +312,19 @@ void app() {
     }
 
     setup_cordic();
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+    // Refuse blank sensors before normal init could enter programming mode.
+    InductiveSensor::State state{};
+    if (eeprom.read(&state, IND_SENSOR_STATE_PLACEMENT) != 0 ||
+        state.type_id != InductiveSensor::State::TYPE_ID || !state.was_programmed) {
+        Error_Handler();
+    }
+    ncv_snapshot.programmed = state.was_programmed;
+#endif
     create_motor(config_data.app);
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+    inductive_sensor.capture();
+#endif
     apply_calibration();
     motor->set_foc_point(FOCTarget{0});
 

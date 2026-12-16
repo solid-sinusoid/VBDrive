@@ -3,6 +3,11 @@ project(vbdrive_foc_cycle_sync_tests LANGUAGES CXX)
 
 enable_testing()
 
+add_executable(test_ncv test_ncv.cpp)
+target_compile_features(test_ncv PRIVATE cxx_std_20)
+target_compile_options(test_ncv PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME ncv_snapshot COMMAND test_ncv)
+
 add_executable(test_foc_cycle_sync
     test_foc_cycle_sync.cpp
     ../App/foc_cycle_sync.cpp

@@ -23,6 +23,29 @@
 #include <voltbro/foc/command_status_1_0.hpp>
 #include <voltbro/foc/Servo_1_0.hpp>
 #include <voltbro/foc/state_simple_2_0.hpp>
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+#include "ncv_snapshot.hpp"
+#include <uavcan/primitive/array/Natural16_1_0.hpp>
+static ncv::Snapshot ncv_snapshot;
+
+[[gnu::cold]] static void report_encoders(VBDrive* motor) {
+    static CanardTransferID tid = 0;
+    static unsigned index = 0;
+    uavcan_primitive_array_Natural16_1_0 sample{};
+    auto* out = sample.value.elements;
+    CRITICAL_SECTION({
+        out[0] = motor->get_rotor_encoder_value();
+        out[1] = motor->get_shaft_encoder_value();
+    })
+    out[2] = ncv_snapshot.error;
+    out[3] = index + 8;
+    out[4] = ncv_snapshot.words[index];
+    out[5] = ncv_snapshot.programmed;
+    sample.value.count = 6;
+    index = (index + 1) % 36;
+    get_interface()->send_msg(&sample, 3812, &tid, 1000, CanardPriorityLow);
+}
+#endif
 
 
 extern FDCAN_HandleTypeDef hfdcan1;
@@ -108,6 +131,13 @@ void in_loop_reporting(millis current_t) {
         static CanardTransferID state_transfer_id = 0;
         get_interface()->send_msg(&state_msg, FOC_STATE_PORT, &state_transfer_id, 1000);
         VBDRIVE_PROFILE_COUNT(state_messages_queued)
+#ifdef VBDRIVE_NCV_DIAGNOSTICS
+        static unsigned divider = 0;
+        if (++divider == 4) {
+            divider = 0;
+            report_encoders(motor);
+        }
+#endif
         if (!is_on) {
             const auto reason = motor_disable_diagnostics.take_pending();
             if (reason != MotorDisableReason::None) {
