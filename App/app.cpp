@@ -94,6 +94,9 @@ static void sensor_spi_fault() {
 // correct elec_offset will be set by apply_calibration
 AS5047P motor_encoder(GpioPin(SPI1_CS0_GPIO_Port, SPI1_CS0_Pin), &hspi1, false, 0, sensor_spi_fault);
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
+#ifdef VBDRIVE_NCV_PROBE
+#include "ncv_service_probe.hpp"
+#endif
 #ifdef VBDRIVE_NCV_REPAIR_J3
 #include "ncv_j3_repair.hpp"
 using SensorBase = J3Repair;
@@ -103,6 +106,24 @@ using SensorBase = InductiveSensor;
 struct DiagnosticSensor : SensorBase {
     using SensorBase::SensorBase;
     [[gnu::cold]] void capture() {
+#ifdef VBDRIVE_NCV_PROBE
+        // Do not call motor->init(): its first-use path can program EEPROM.
+        ncv_snapshot.error = 0xff10;
+        if (TIM1->BDTR & TIM_BDTR_MOE) return;
+        LL_SPI_Enable(spi->Instance);
+        power_cycle();
+        if (!snapshot(ncv_snapshot) || ncv_snapshot.error) {
+            ncv_snapshot.error = 0xff11;
+            return;
+        }
+        static_assert(ncv::Snapshot::count == 42);
+        auto send = [this](uint32_t tx) { return transfer(tx); };
+        ncv::probe(ncv_snapshot.replies, send);
+        power_cycle();
+        ncv::probe(ncv_snapshot.replies + 21, send);
+        power_cycle();
+        ncv_snapshot.error = spi_healthy() ? 0x5100 : 0xff12;
+#else
         if (!has_started()) {
             ncv_snapshot.error = 0xffff;
             return;
@@ -117,6 +138,7 @@ struct DiagnosticSensor : SensorBase {
             ncv_snapshot.error = 0xfffe;
         // The maintenance image cannot enable the drive, even after successful repair.
         spi_fault_latched.store(true);
+#endif
 #endif
     }
 };
@@ -216,7 +238,9 @@ VBDrive* get_motor() {
     config_data.apply_servo_config();
     config_data.apply_temperature_config();
     HAL_Delay(100);
+#ifndef VBDRIVE_NCV_PROBE
     motor->init();
+#endif
 }
 
 bool is_able_to_calibrate() {
@@ -333,7 +357,7 @@ void app() {
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
     inductive_sensor.capture();
 #endif
-#ifdef VBDRIVE_NCV_REPAIR_J3
+#if defined(VBDRIVE_NCV_REPAIR_J3) || defined(VBDRIVE_NCV_PROBE)
     // Keep only CAN reporting and the path back to VBBoot. Never start the PWM ISR.
     start_cyphal();
     set_cyphal_mode(uavcan_node_Mode_1_0_MAINTENANCE);

@@ -4,6 +4,7 @@ project(vbdrive_foc_cycle_sync_tests LANGUAGES CXX)
 enable_testing()
 
 add_executable(test_ncv test_ncv.cpp)
+target_include_directories(test_ncv PRIVATE ../Drivers/libvoltbro)
 target_compile_features(test_ncv PRIVATE cxx_std_20)
 target_compile_options(test_ncv PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME ncv_snapshot COMMAND test_ncv)

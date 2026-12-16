@@ -1,9 +1,22 @@
 #include "../Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/ncv_snapshot.hpp"
+#include "../App/ncv_service_probe.hpp"
 #include <cassert>
 #include <initializer_list>
 
 int main() {
     static_assert(ncv::crc_cal == 0xfea6 && ncv::crc_pos1 == 0x2daf);
+    uint32_t replies[21]{};
+    unsigned sent = 0;
+    ncv::probe(replies, [&](uint32_t tx) {
+        if (sent == 0) assert(tx == 0xfb3e);
+        else if (sent == 20) assert(tx == 0x381);
+        else {
+            assert(((tx >> 7) & 7) == 4); // READ only, never WRITE or PROG
+            assert((tx >> 10) == sent + 6 && (tx & 127) == 1);
+        }
+        return ++sent;
+    });
+    assert(sent == 21 && replies[0] == 1 && replies[20] == 21);
     // Known operational commands from VBDrive, including the service key (never sent).
     assert(ncv::frame(0) == 0xd1);
     assert(ncv::frame(0xfb) == 0xfb3e);
