@@ -2,7 +2,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from ncv_pwl import fit, predict, unwrap
+from ncv_pwl import fit, predict, split_sweep, unwrap
+
+one_way = [(x, x) for x in range(7000, -22001, -10)]
+for points, split in [(one_way, len(one_way)//2), (one_way + one_way[:50:-1], len(one_way))]:
+    try:
+        split_sweep(points, split)
+    except ValueError:
+        continue
+    raise AssertionError("incomplete return sweep accepted")
+assert split_sweep(one_way + one_way[::-1], len(one_way)) == (one_way, one_way[::-1])
 
 for gear in (10, 36):
     for sign in (-1, 1):

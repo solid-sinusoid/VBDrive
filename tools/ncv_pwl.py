@@ -30,6 +30,16 @@ def unwrap(samples, gear):
     return points
 
 
+def split_sweep(points, split):
+    out, back = points[:split], points[split:]
+    # An aborted one-way run can also have an odd number of holds.
+    if not out or not back or (out[-1][0]-out[0][0]) * (back[-1][0]-back[0][0]) >= 0:
+        raise ValueError("missing return sweep")
+    if abs(back[-1][0]-out[0][0]) > 200:
+        raise ValueError("incomplete return sweep")
+    return out, back
+
+
 def capture(folder):
     profile = json.loads((folder / "passive.json").read_text())
     holds = [float(line.split()[1]) for line in (folder / "cycle.log").read_text().splitlines()
@@ -65,7 +75,7 @@ def capture(folder):
         raise ValueError("truncated capture")
     points = unwrap([(x, r) for t, x, r in samples], 36)
     split = sum(t < holds[len(holds)//2] for t, x, r in samples)
-    return profile["uid"][2], points[:split], points[split:]
+    return profile["uid"][2], *split_sweep(points, split)
 
 
 def predict(knots, x):
