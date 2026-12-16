@@ -54,6 +54,7 @@ endforeach()
 add_test(NAME spi_encoder_fault COMMAND test_spi_encoder)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ncv_program COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ncv_program.py)
 add_test(NAME spi_start_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/spi_start_gate.py)
 add_test(NAME spi_foc_propagation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/spi_foc_propagation.py)
 add_test(NAME tim2_led COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tim2_led.py)

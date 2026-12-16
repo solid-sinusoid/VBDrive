@@ -24,7 +24,6 @@
 #include <voltbro/foc/Servo_1_0.hpp>
 #include <voltbro/foc/state_simple_2_0.hpp>
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
-#include "ncv_snapshot.hpp"
 #include <uavcan/primitive/array/Natural16_1_0.hpp>
 static ncv::Snapshot ncv_snapshot;
 

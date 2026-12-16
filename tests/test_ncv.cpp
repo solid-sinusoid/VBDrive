@@ -1,8 +1,9 @@
-#include "../App/ncv_snapshot.hpp"
+#include "../Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/ncv_snapshot.hpp"
 #include <cassert>
 #include <initializer_list>
 
 int main() {
+    static_assert(ncv::crc_cal == 0xfea6 && ncv::crc_pos1 == 0x2daf);
     // Known operational commands from VBDrive, including the service key (never sent).
     assert(ncv::frame(0) == 0xd1);
     assert(ncv::frame(0xfb) == 0xfb3e);

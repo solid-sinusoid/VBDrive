@@ -102,14 +102,7 @@ struct DiagnosticSensor : InductiveSensor {
             return;
         }
         HAL_Delay(20);
-        if (!ncv_snapshot.read([this](uint32_t tx) {
-            uint16_t hi = 0, lo = 0;
-            spi_cs.reset();
-            if (spi_transmit_command_receive(tx >> 16, hi))
-                spi_transmit_command_receive(static_cast<uint16_t>(tx), lo);
-            spi_cs.set();
-            return (uint32_t(hi) << 16) | lo;
-        })) spi_fault_latched.store(true);
+        if (!snapshot(ncv_snapshot)) spi_fault_latched.store(true);
     }
 };
 DiagnosticSensor inductive_sensor(
