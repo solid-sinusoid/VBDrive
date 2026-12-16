@@ -30,7 +30,9 @@ struct Snapshot {
             const unsigned next = i == 0 ? 32 : i < 38 ? ((i + 6) << 2) | 1 : 0;
             const uint32_t rx = transfer(frame(next));
             replies[i + 1] = rx;
-            const bool valid = frame(rx >> 8) == rx && ((rx >> 8) & 15) == (command & 3)
+            // POS_ERR qualifies position data only. Retain it in all raw replies.
+            const unsigned mask = command == 0 ? 0xf : 0xb;
+            const bool valid = frame(rx >> 8) == rx && ((rx >> 8) & mask) == (command & 3)
                 && (((rx >> 12) - (replies[i] >> 12)) & 15) == 1;
             if (!valid && !error) error = i + 1;
             if (i == count - 3) restored = valid;

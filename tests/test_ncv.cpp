@@ -8,6 +8,29 @@ int main() {
     assert(ncv::frame(0xfb) == 0xfb3e);
     assert(ncv::frame(0x35) == 0x355a);
     assert(ncv::frame(0x0a02fe) == 0x0a02fe88); // NCV77320 datasheet example.
+    // J3: POS_ERR set on RT8 and EEPROM responses only; SPI_ERR stays clear.
+    constexpr uint32_t wire[] = {
+        0x21f60093, 0x21f610e3, 0x80002426, 0x0b323565, 0x00044559, 0x557d, 0x65ed,
+        0x759d, 0x7400858f, 0x9533, 0xffffa55f, 0xffffb52f, 0xc584, 0xd5f4, 0xe564,
+        0xf514, 0x5ca, 0x20dc15bf, 0x252a, 0x355a, 0x450d, 0x557d, 0x65ed, 0x759d,
+        0x8543, 0x9533, 0x20dca5a6, 0xb5d3, 0xc584, 0xd5f4, 0xe564, 0xf514, 0x5ca,
+        0x15ba, 0x252a, 0x0b323565, 0x450d, 0x557d, 0x65ed, 0x759d, 0x21f48030, 0x21f49040
+    };
+    static_assert(sizeof(wire) / sizeof(*wire) == ncv::Snapshot::count);
+    ncv::Snapshot replay;
+    unsigned index = 0;
+    assert(replay.read([&](uint32_t) { return wire[index++]; }));
+    assert(replay.error == 0 && replay.replies[2] >> 16 == 0x8000);
+    for (unsigned bad : {2u, 41u}) {
+        ncv::Snapshot fault;
+        index = 0;
+        bool restored = fault.read([&](uint32_t) {
+            unsigned i = index++;
+            if (i != bad) return wire[i];
+            return ncv::frame((wire[i] >> 8) | (bad == 2 ? 8 : 4));
+        });
+        assert(fault.error == bad && restored == (bad == 2));
+    }
     for (int corruption : {0, 7, 41}) {
         ncv::Snapshot snapshot;
         unsigned count = 0, pending = 0;
