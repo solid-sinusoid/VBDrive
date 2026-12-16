@@ -13,7 +13,9 @@ constexpr uint32_t frame(uint32_t payload) {
 }
 
 struct Snapshot {
-    uint16_t words[36]{}; // RT 8 (failure flags), then memory 9..43.
+    // Keep complete replies so a sensor fault can be distinguished from a bad SPI frame.
+    static constexpr unsigned count = 42;
+    uint32_t replies[count]{}; // prior, position, RT 8, memory 7..43, position twice.
     uint16_t error = 0;
     uint16_t programmed = 0;
 
@@ -21,19 +23,18 @@ struct Snapshot {
     bool read(Transfer transfer) {
         // A response belongs to the preceding request. Finish with two
         // verified position responses before handing SPI back to the 16-bit poll.
-        uint32_t previous = transfer(frame(0));
+        replies[0] = transfer(frame(0));
         uint32_t command = 0;
         bool restored = false;
-        for (unsigned i = 0; i < 39; ++i) {
-            const unsigned next = i == 0 ? 32 : i < 36 ? ((i + 8) << 2) | 1 : 0;
+        for (unsigned i = 0; i < count - 1; ++i) {
+            const unsigned next = i == 0 ? 32 : i < 38 ? ((i + 6) << 2) | 1 : 0;
             const uint32_t rx = transfer(frame(next));
+            replies[i + 1] = rx;
             const bool valid = frame(rx >> 8) == rx && ((rx >> 8) & 15) == (command & 3)
-                && (((rx >> 12) - (previous >> 12)) & 15) == 1;
+                && (((rx >> 12) - (replies[i] >> 12)) & 15) == 1;
             if (!valid && !error) error = i + 1;
-            if (i >= 1 && i <= 36) words[i - 1] = rx >> 16;
-            if (i == 37) restored = valid;
-            if (i == 38) restored &= valid;
-            previous = rx;
+            if (i == count - 3) restored = valid;
+            if (i == count - 2) restored &= valid;
             command = next;
         }
         return restored;

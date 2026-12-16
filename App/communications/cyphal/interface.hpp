@@ -38,11 +38,12 @@ static ncv::Snapshot ncv_snapshot;
         out[1] = motor->get_shaft_encoder_value();
     })
     out[2] = ncv_snapshot.error;
-    out[3] = index + 8;
-    out[4] = ncv_snapshot.words[index];
+    out[3] = index;
+    out[4] = ncv_snapshot.replies[index] >> 16;
     out[5] = ncv_snapshot.programmed;
-    sample.value.count = 6;
-    index = (index + 1) % 36;
+    out[6] = static_cast<uint16_t>(ncv_snapshot.replies[index]);
+    sample.value.count = 7;
+    index = (index + 1) % ncv::Snapshot::count;
     get_interface()->send_msg(&sample, 3812, &tid, 1000, CanardPriorityLow);
 }
 #endif
