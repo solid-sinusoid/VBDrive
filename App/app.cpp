@@ -94,8 +94,14 @@ static void sensor_spi_fault() {
 // correct elec_offset will be set by apply_calibration
 AS5047P motor_encoder(GpioPin(SPI1_CS0_GPIO_Port, SPI1_CS0_Pin), &hspi1, false, 0, sensor_spi_fault);
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
-struct DiagnosticSensor : InductiveSensor {
-    using InductiveSensor::InductiveSensor;
+#ifdef VBDRIVE_NCV_REPAIR_J3
+#include "ncv_j3_repair.hpp"
+using SensorBase = J3Repair;
+#else
+using SensorBase = InductiveSensor;
+#endif
+struct DiagnosticSensor : SensorBase {
+    using SensorBase::SensorBase;
     [[gnu::cold]] void capture() {
         if (!has_started()) {
             ncv_snapshot.error = 0xffff;
@@ -103,6 +109,13 @@ struct DiagnosticSensor : InductiveSensor {
         }
         HAL_Delay(20);
         if (!snapshot(ncv_snapshot)) spi_fault_latched.store(true);
+#ifdef VBDRIVE_NCV_REPAIR_J3
+        if (!spi_healthy() || !repair(ncv_snapshot, reinterpret_cast<const volatile uint32_t*>(UID_BASE),
+                                      (TIM1->BDTR & TIM_BDTR_MOE) != 0))
+            ncv_snapshot.error = 0xfffe;
+        // The maintenance image cannot enable the drive, even after successful repair.
+        spi_fault_latched.store(true);
+#endif
     }
 };
 DiagnosticSensor inductive_sensor(
@@ -317,6 +330,16 @@ void app() {
     create_motor(config_data.app);
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
     inductive_sensor.capture();
+#endif
+#ifdef VBDRIVE_NCV_REPAIR_J3
+    // Keep only CAN reporting and the path back to VBBoot. Never start the PWM ISR.
+    start_cyphal();
+    set_cyphal_mode(uavcan_node_Mode_1_0_MAINTENANCE);
+    global_allocation_lock = true;
+    while (true) {
+        cyphal_loop();
+        reboot_to_bootloader_if_requested();
+    }
 #endif
     apply_calibration();
     motor->set_foc_point(FOCTarget{0});

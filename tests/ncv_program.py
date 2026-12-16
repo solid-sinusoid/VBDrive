@@ -27,7 +27,7 @@ struct EEPROM {
 };
 struct Fake {
     uint16_t mem[64]{},ram[64]{};
-    int lost=-1, programs=0, flags=0;
+    int lost=-1, programs=0, flags=0, writes=0;
     unsigned counter=0, last=0, hi=0;
     bool service=false, lower=false;
     void reset() {
@@ -35,7 +35,8 @@ struct Fake {
         service=false; lower=false; last=counter=0;
     }
     unsigned reply() {
-        unsigned value = last&1 ? ram[last>>2] : last==32 ? flags : 123;
+        bool bad = ram[7]!=0xfea6 || ram[12]!=0x2daf;
+        unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : 123;
         return ncv::frame((value<<8)|((counter&15)<<4)|(last&3));
     }
     void send(unsigned word) {
@@ -49,7 +50,10 @@ struct Fake {
             case 2: ram[addr]=word>>16; break;
             case 6:
                 ++programs;
-                for(int i=addr;i<=end;++i) if(i!=lost) mem[i]=ram[i];
+                for(int i=addr;i<=end;++i) {
+                    if(i!=lost) mem[i]=ram[i];
+                    ++writes;
+                }
                 break;
             case 7: service=false;break;
             default: assert(false);
@@ -72,6 +76,14 @@ struct SPIMixin {
 #define LL_SPI_Enable(...) ((void)0)
 void HAL_Delay(unsigned){}
 BODY
+#include "ncv_j3_repair.hpp"
+struct Repair : J3Repair {
+    using J3Repair::J3Repair;
+    bool run(ncv::Snapshot& data, bool wrong=false, bool pwm=false) {
+        const uint32_t uid[]={wrong ? 0u : 0x0040001eu, 0x36305006, 0x20363355};
+        return snapshot(data) && repair(data,uid,pwm);
+    }
+};
 int main(){
     for(int lost: {-1,7,8,12,13,15,99}){
         chip=Fake{};
@@ -91,6 +103,26 @@ int main(){
             InductiveSensor reboot(e,0,nullptr,{});
             assert(reboot.init() && chip.programs==writes);
         }else assert(!ok && !e.saved && !sensor.healthy());
+    }
+    for(int fault : {0, 7, 12, 9, 22, 99}){
+        chip=Fake{};
+        chip.mem[7]=2866;chip.mem[8]=4;chip.mem[12]=29696;
+        chip.mem[14]=chip.mem[15]=65535;
+        chip.mem[21]=chip.mem[30]=8412;chip.mem[39]=2866;
+        if(fault==9 || fault==22) chip.mem[fault]=1;
+        if(fault==99) chip.flags=1;
+        chip.lost=fault;
+        EEPROM e{true};
+        Repair sensor(e,0,nullptr,{});
+        assert(sensor.init());
+        ncv::Snapshot data;
+        assert(!sensor.run(data,true) && !sensor.run(data,false,true) && chip.writes==0);
+        assert(sensor.run(data)==(fault==0));
+        assert(chip.writes==(fault==0 || fault==12 ? 2 : fault==7 ? 1 : 0));
+        if(fault==0) {
+            assert(chip.mem[7]==0xfea6 && chip.mem[12]==0x2daf);
+            assert(!sensor.run(data) && chip.writes==2);
+        }
     }
 }
 '''.replace('BODY', body)

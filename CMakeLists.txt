@@ -182,6 +182,13 @@ add_compile_options(
 
 option(VBDRIVE_COUNTERS_ONLY "Count FOC/commands/State in one-second windows without cycle profiling" OFF)
 option(VBDRIVE_NCV_DIAGNOSTICS "Read NCV77320 on boot and report paired encoder codes" OFF)
+option(VBDRIVE_NCV_REPAIR_J3 "Maintenance only: program the two verified J3 CRC words at boot" OFF)
+if(VBDRIVE_NCV_REPAIR_J3)
+    if(NOT VBDRIVE_NCV_DIAGNOSTICS)
+        message(FATAL_ERROR "J3 repair requires NCV diagnostics")
+    endif()
+    target_compile_definitions(VBDrive PRIVATE VBDRIVE_NCV_REPAIR_J3)
+endif()
 if(VBDRIVE_NCV_DIAGNOSTICS)
     target_compile_definitions(VBDrive PRIVATE VBDRIVE_NCV_DIAGNOSTICS)
 endif()
