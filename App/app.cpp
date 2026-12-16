@@ -110,8 +110,10 @@ struct DiagnosticSensor : SensorBase {
         HAL_Delay(20);
         if (!snapshot(ncv_snapshot)) spi_fault_latched.store(true);
 #ifdef VBDRIVE_NCV_REPAIR_J3
-        if (!spi_healthy() || !repair(ncv_snapshot, reinterpret_cast<const volatile uint32_t*>(UID_BASE),
-                                      (TIM1->BDTR & TIM_BDTR_MOE) != 0))
+        if (spi_healthy())
+            repair(ncv_snapshot, reinterpret_cast<const volatile uint32_t*>(UID_BASE),
+                   (TIM1->BDTR & TIM_BDTR_MOE) != 0);
+        else if (!ncv_snapshot.error)
             ncv_snapshot.error = 0xfffe;
         // The maintenance image cannot enable the drive, even after successful repair.
         spi_fault_latched.store(true);

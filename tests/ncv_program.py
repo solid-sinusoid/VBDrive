@@ -117,7 +117,9 @@ int main(){
         assert(sensor.init());
         ncv::Snapshot data;
         assert(!sensor.run(data,true) && !sensor.run(data,false,true) && chip.writes==0);
+        assert(data.error==0xff01);
         assert(sensor.run(data)==(fault==0));
+        assert(data.error==(fault==0 ? 0 : fault==7 ? 0xff07 : fault==12 ? 0xff0c : 0xff02));
         assert(chip.writes==(fault==0 || fault==12 ? 2 : fault==7 ? 1 : 0));
         if(fault==0) {
             assert(chip.mem[7]==0xfea6 && chip.mem[12]==0x2daf);
