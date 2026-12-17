@@ -88,7 +88,8 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
+  /* At 160 MHz sequential Flash stalls can exhaust the 25 us control period. */
+  __HAL_FLASH_PREFETCH_BUFFER_ENABLE();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
