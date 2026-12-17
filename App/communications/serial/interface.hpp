@@ -173,13 +173,13 @@ inline void serial_print_help(UARTResponseAccumulator& responses) {
     responses.append("INFO - repeat startup information (current config)\r\nHELP - list commands\r\n");
     responses.append("CONFIG - stop motor, stage config\r\nEXIT - discard staged changes\r\n");
     responses.append("SAVE - save config and exit\r\nRESET - stage defaults (CONFIG)\r\nAPPLY - save pending config and reboot\r\n");
-    responses.append("CALIBRATE - isolated calibration; input discarded until done\r\nSTOP - set voltage target to zero\r\n");
+    responses.append("CALIBRATE - free shaft only, full turns; serial input aborts\r\nSTOP - set voltage target to zero\r\n");
     responses.append("mit_cmd: <pos> <vel> <torq> <p_gain> <v_gain> (RUNNING)\r\n");
     responses.append("servo_cmd: <type> <value> [command_idx] (RUNNING); types 0..6\r\n");
     responses.append("log_on - state at 100 Hz (RUNNING)\r\nlog_off - disable state log\r\n");
     responses.append("<parameter>:? - read\r\n<parameter>:<value> - write config in CONFIG\r\n");
     responses.append("is_on:0/1 - disable/enable driver\r\nbootloader:1 - reboot to loader without saving; 0 - no action\r\n");
-    responses.append("No commands are processed during calibration.\r\n");
+    responses.append("During calibration CAN is paused. Send STOP over UART to abort.\r\n");
 }
 
 inline bool serial_control_target(std::string_view param, std::string_view value) {

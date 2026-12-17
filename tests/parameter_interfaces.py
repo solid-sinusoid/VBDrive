@@ -560,6 +560,7 @@ int main() {
     discard_serial_input();
     uart_frames.clear();
     receive_serial("STOP\nbootloader:1\nservo_cmd: 0 1\n");
+    assert(calibration_cancelled);
     assert(serial_head == serial_tail && uart_frames.empty());
     manager.set_state(CommandState::RUNNING);
     receive_serial("servo_cmd: 0 "); drain_serial();

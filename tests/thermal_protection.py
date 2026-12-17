@@ -26,7 +26,7 @@ methods = '\n'.join(function(vb, signature) for signature in (
     'VBDriveStatus get_status()', 'ThermalState get_thermal_health()',
     'void update_thermal_protection()', 'void set_temperature_limits(',
     'HAL_StatusTypeDef init() override', 'HAL_StatusTypeDef stop() override',
-    'HAL_StatusTypeDef start() override'))
+    'HAL_StatusTypeDef start() override','HAL_StatusTypeDef start_guarded('))
 gate = r'''
 #include <cassert>
 #include <cmath>
@@ -51,8 +51,8 @@ struct VBInverter {
  float get_stator_temperature() const {return stator;}
  float get_mcu_temperature() const {return mcu;}
 };
-struct Sensor {void init() {assert(!timer.moe);}};
-struct Encoder {int init() {assert(!timer.moe);return 0;}};
+struct Sensor {bool init() {assert(!timer.moe);return true;}bool healthy(){return true;}};
+struct Encoder {int init() {assert(!timer.moe);return 0;}bool healthy(){return true;}};
 struct Regulator {int resets=0;void reset(){++resets;}};
 struct Driver {int wakes=0;int wake(){++wakes;return 0;}int clear_faults(){return 0;}};
 struct Base {virtual int init()=0;virtual int start()=0;virtual int stop()=0;};
@@ -62,6 +62,14 @@ struct Motor : Base {
  Encoder encoder;Sensor inductive_sensor;Driver gate_driver;
  Regulator q_reg,d_reg;
  bool _is_on=false,history=true;
+ bool startup_holding=false;
+ uint32_t stop_generation=0;
+ bool startup_hold_current(){return false;}
+ bool in_startup_band(float){return false;}
+ float get_angle(){return 0;}
+ void reset_control(){}
+ enum class SetPointType{POSITION} point_type;
+ float target=0;
  float bus_current=1,voltage=1;
  uint32_t bootstrap_charge_deadline_ms=0;
  static constexpr uint32_t bootstrap_charge_time_ms=5;
@@ -84,10 +92,11 @@ int main() {
  m.inverter.mcu=30;m.inverter.stator=25;
  assert(m.start()==HAL_OK && timer.moe && m.is_on());
  assert(!m.history && m.voltage==0 && m.bus_current==0);
+ int before_trip=m.q_reg.resets;
  m.history=true;m.voltage=2;
  m.inverter.stator=90;m.update_thermal_protection();
  assert(!timer.moe && !m.is_on() && !m.history && m.voltage==0);
- assert(m.q_reg.resets==2 && m.d_reg.resets==2);
+ assert(m.q_reg.resets==before_trip+1 && m.d_reg.resets==before_trip+1);
  assert(m.start()==HAL_ERROR && !timer.moe);
  m.inverter.stator=80;m.update_thermal_protection();assert(m.get_thermal_health()==ThermalState::CAUTION);
  m.inverter.stator=60;assert(m.start()==HAL_OK && timer.moe && m.get_thermal_health()==ThermalState::ADVISORY);
@@ -135,10 +144,11 @@ struct FOC {
  int stop(){on=false;return 0;}
  void set_pwm(){if(tripped)++writes_after_trip;}
  void set_windings_calibration(float a){assert(on);angle=a;set_pwm();}
- void update_angle(){
+ bool update_angle(){
   float turns=angle/(TWO_PI*drive_info.common.ppairs);
   encoder.value=(static_cast<int>(std::round(turns*encoder.CPR))%encoder.CPR+encoder.CPR)%encoder.CPR;
   raw_rotor_angle=encoder.value;
+  return true;
  }
  bool calibrate(CalibrationData&,std::byte*,size_t,void (*)(int,int),bool (*)());
 };
@@ -211,6 +221,18 @@ enum class VBDriveStatus {NOMINAL,COOLING_DOWN};
 enum class CommandState {RUNNING,CALIBRATING,NOT_CALIBRATED};
 struct CalibrationData {bool was_calibrated=false;void reset(){was_calibrated=false;}} calibration_data;
 struct EEPROM {unsigned writes=0;template<class T> int write(T*,unsigned){++writes;return 0;}} eeprom;
+bool calibration_cancelled=false;
+int fail_stage=0,stages=0;
+namespace ncv {struct Table{};struct Sweep{bool fit(Table&){return true;}bool verified(){return fail_stage!=4;}};}
+bool begin_output_calibration(EEPROM&,ncv::Table&){return true;}
+bool save_rotor(EEPROM&,CalibrationData& d){assert(!d.was_calibrated);return true;}
+bool calibration_ready(EEPROM& e,bool ready){assert(ready);++e.writes;return true;}
+struct Sensor {
+ bool read_table(ncv::Table&){return true;}
+ bool write_table(ncv::Table&){assert(stages==1);return fail_stage!=2;}
+} inductive_sensor;
+void HAL_Delay(int){}
+#include <new>
 unsigned paused=0,resumed=0,discarded=0;
 constexpr unsigned CALIBRATION_PLACEMENT=0x100,SHARED_BUFFER_SIZE=16384;
 std::byte cyphal_queue_buffer_shared[SHARED_BUFFER_SIZE];
@@ -225,13 +247,19 @@ struct Motor {
  void reset_servo_input(){}
  bool set_foc_point(FOCTarget){return true;}
  bool is_on()const{return on;}
- int set_state(bool enabled){on=enabled;return 0;}
+ int set_state(bool enabled){
+  if(!enabled && fail_stage==5 && stages==2 && on){stages++;return 1;}
+  on=enabled;return 0;
+ }
  auto get_status()const{return status;}
  bool calibrate(CalibrationData&,std::byte*,unsigned,void(*)(int,int),bool(*check)()){
   if(trip)status=VBDriveStatus::COOLING_DOWN;
   return check();
  }
  void apply_calibration(CalibrationData&){applied=true;}
+ bool sweep_output(ncv::Sweep&,const ncv::Table*,bool(*check)()){
+  assert(applied && on);++stages;return check() && fail_stage!=(stages==1?1:3);
+ }
 } device;
 Motor* motor=&device;
 struct Manager {
@@ -244,23 +272,76 @@ struct Manager {
 auto& get_app_manager(){return manager;}
 """+function(app,'bool do_calibrate()')+r"""
 int main(){
- for(bool trip:{false,true})for(bool was_on:{false,true}){
+ for(fail_stage=0;fail_stage<=5;fail_stage++)for(bool was_on:{false,true}){
+  stages=0;
+  bool trip=fail_stage==1 && was_on;
+  bool expected=!trip && fail_stage==0;
   device=Motor{};device.on=was_on;device.trip=trip;
   eeprom.writes=paused=resumed=discarded=0;manager=Manager{};
   const bool success=do_calibrate();
-  assert(success==!trip && paused==1 && resumed==1 && discarded==1);
-  assert(eeprom.writes==(trip?0:1) && device.applied==!trip);
-  assert(device.on==(!trip && was_on));
-  assert(manager.state==(trip?CommandState::NOT_CALIBRATED:CommandState::RUNNING));
-  if(trip)assert(!manager.restore && !calibration_data.was_calibrated);
+  assert(success==expected && paused==1 && resumed==1 && discarded==1);
+  assert(eeprom.writes==unsigned(expected) && device.applied==!trip);
+  assert(!device.on && !manager.restore && (!expected || stages==2));
+  assert(manager.state==(expected?CommandState::RUNNING:CommandState::NOT_CALIBRATED));
+  if(!expected)assert(!manager.restore && !calibration_data.was_calibrated);
  }
 }
 """
 orchestration=orchestration.replace('#include <cstddef>','#include <cstddef>\n#include <initializer_list>')
 
+sweep=r'''
+#include <cassert>
+#include <initializer_list>
+#include <voltbro/motors/bldc/vbdrive/ncv_pwl.hpp>
+constexpr float TWO_PI=6.283185307f;
+unsigned elapsed;
+void HAL_Delay(unsigned dt){elapsed+=dt;}
+struct Motor {
+ struct {struct {int gear_ratio,ppairs=14;} common;} drive_info;
+ bool lookup_table=true,stuck=false;
+ float raw_rotor_angle=0;
+ bool is_on(){return true;}
+ bool update_angle(){return true;}
+ struct Sensor {
+  float position=0;
+  ncv::Table table;
+  bool sample_position(uint16_t& code){
+   float raw=position+0.07f*std::sin(position);
+   code=table.output(uint16_t(int(raw/TWO_PI*65536)));
+   return true;
+  }
+ } inductive_sensor;
+ void set_windings_calibration(float a){
+  if(stuck)return;
+  float rotor=a/14;
+  raw_rotor_angle=std::fmod(rotor,TWO_PI);
+  inductive_sensor.position=rotor/drive_info.common.gear_ratio;
+ }
+''' + function(vb,'bool sweep_output(') + r'''
+};
+int main(){
+ for(int gear:{10,36}){
+  Motor m{};
+  m.drive_info.common.gear_ratio=gear;
+  auto& table=m.inductive_sensor.table;
+  table.identity();
+  ncv::Sweep sw{};
+  auto ok=[](){return true;};
+  assert(m.sweep_output(sw,&table,ok));
+  assert(!sw.verified() && sw.fit(table));
+  sw={};
+  assert(m.sweep_output(sw,nullptr,ok) && sw.verified());
+  m.stuck=true;sw={};elapsed=0;
+  assert(!m.sweep_output(sw,nullptr,ok) && elapsed<400);
+  m.stuck=false;sw={};elapsed=0;
+  assert(!m.sweep_output(sw,nullptr,[](){return elapsed<1100;}) && elapsed==1100);
+ }
+}
+'''
+
 with tempfile.TemporaryDirectory(prefix='vbdrive-thermal-') as directory:
     folder=Path(directory)
-    for name,source in [('gate',gate),('calibration',cal),('heartbeat',heartbeat),('orchestration',orchestration)]:
+    for name,source in [('gate',gate),('calibration',cal),('heartbeat',heartbeat),('orchestration',orchestration),('sweep',sweep)]:
         cpp=folder/(name+'.cpp');exe=folder/name;cpp.write_text(source)
         subprocess.run(['c++','-std=c++20','-O2','-DMONITOR','-I'+str(LIB),str(cpp),'-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)

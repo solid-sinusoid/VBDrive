@@ -110,6 +110,8 @@ int main(){
             assert(reboot.init() && chip.programs==writes);
             ncv::Table prior{}, next{}, actual{};
             assert(reboot.read_table(prior) && prior.output(12345)==12345);
+            uint16_t pos;
+            assert(reboot.sample_position(pos) && pos==123);
             next.identity();
             next.y[7]+=600;
             auto saved=chip;

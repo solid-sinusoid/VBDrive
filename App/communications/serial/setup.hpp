@@ -18,6 +18,7 @@ static size_t serial_length = 0;
 static bool serial_line_discarding = false;
 static volatile bool serial_enabled = false, serial_busy = false;
 volatile bool serial_deferred = false;
+static volatile bool calibration_cancelled = false;
 
 extern "C" void serial_service();
 
@@ -52,6 +53,7 @@ void discard_serial_input() {
 static void receive_serial(std::string_view bytes) {
     // Calibration is isolated: never defer its input until motion resumes.
     if (get_app_manager().get_state() == CommandState::CALIBRATING) {
+        for (char c : bytes) if (c!='\r' && c!='\n') calibration_cancelled=true;
         serial_tail = serial_head;
         serial_overflow = false;
         serial_discarding = bytes.empty() || (bytes.back() != '\r' && bytes.back() != '\n');

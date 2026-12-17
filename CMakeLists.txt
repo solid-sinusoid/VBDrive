@@ -130,6 +130,8 @@ add_compile_definitions(
 )
 
 add_subdirectory(cmake/stm32cubemx)
+# Reserve room for two-encoder calibration without changing FOC optimisation.
+target_compile_options(STM32_Drivers PRIVATE -Os)
 
 option(VBDRIVE_EEPROM_SERVICE "Enable the standalone EEPROM service target" OFF)
 if(VBDRIVE_EEPROM_SERVICE)
@@ -201,6 +203,10 @@ if(VBDRIVE_NCV_DIAGNOSTICS)
 endif()
 option(VBDRIVE_CYPHAL_PROFILE "Measure Cyphal pacing without FOC section timing" OFF)
 option(VBDRIVE_FOC_PROFILE "Measure FOC cycle time, including in Release" OFF)
+if(VBDRIVE_CYPHAL_PROFILE OR VBDRIVE_FOC_PROFILE OR CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
+    set_source_files_properties(App/state_manager/state_manager.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+    set(VBDRIVE_PROFILE_C_FLAGS -Os)
+endif()
 if(VBDRIVE_COUNTERS_ONLY AND (VBDRIVE_CYPHAL_PROFILE OR VBDRIVE_FOC_PROFILE OR
                              CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$"))
     message(FATAL_ERROR "VBDRIVE_COUNTERS_ONLY requires a build without FOC/Cyphal profiling")
@@ -216,6 +222,7 @@ target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE
     $<$<CONFIG:Release>: -O3 -flto -fno-math-errno -fno-signaling-nans -fomit-frame-pointer>
     $<$<CONFIG:RelWithDebInfo>: -O3 -g2 -flto -fno-math-errno -fno-signaling-nans>
     $<$<CONFIG:Debug>: -O3 -g3 -flto -fno-math-errno -fno-signaling-nans>
+    $<$<COMPILE_LANGUAGE:C>:${VBDRIVE_PROFILE_C_FLAGS}>
 )
 
 if (NOT CMAKE_BUILD_TYPE MATCHES Debug)

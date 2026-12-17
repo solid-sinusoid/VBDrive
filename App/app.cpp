@@ -28,6 +28,7 @@
 #include <voltbro/encoders/ASxxxx/AS5047P.hpp>
 #include <voltbro/motors/bldc/vbdrive/vbdrive.hpp>
 #include "eeprom_guard.hpp"
+#include "calibration_store.hpp"
 #include <voltbro/utils.hpp>
 #include "stm32g4xx_hal_tim.h"
 
@@ -255,40 +256,54 @@ bool is_able_to_calibrate() {
 }
 
 static void report_calibration_progress(int done, int total) {
-    serial_send_message("CALIBRATE %d/%d DONE\r\n", done, total);
+    serial_send_message("CALIBRATE %d/%d DONE\r\n", done, total+3);
 }
 
 [[gnu::cold]] bool do_calibrate() {
-    // Stop all control and enable the bridge for the calibration motion.
-    motor->reset_servo_input();
-    motor->set_foc_point(FOCTarget{0});
-    const bool was_on = motor->is_on();
-    if (!was_on && motor->set_state(true) != HAL_OK) return false;
     auto& app_manager = get_app_manager();
+    calibration_cancelled=false;
     app_manager.set_state(CommandState::CALIBRATING);
+    // Drop any pending thermal auto-restart before entering isolated calibration.
+    app_manager.set_motor_enabled(false);
     discard_serial_input();
-
     pause_cyphal_for_calibration();
-    calibration_data.reset();
-    const bool success = motor->calibrate(calibration_data, cyphal_queue_buffer_shared, SHARED_BUFFER_SIZE,
-        report_calibration_progress, []() {
-            get_app_manager().service_temperature();
-            return motor->get_status() == VBDriveStatus::NOMINAL;
-        });
-    if (!success) {
-        app_manager.set_motor_enabled(false);
-        app_manager.set_state(CommandState::NOT_CALIBRATED);
-        resume_cyphal_after_calibration();
-        return false;
-    }
-    calibration_data.was_calibrated = true;
-    HAL_IMPORTANT(eeprom.write<CalibrationData>(&calibration_data, CALIBRATION_PLACEMENT))
-    motor->apply_calibration(calibration_data);
-
-    const bool stopped = was_on || motor->set_state(false) == HAL_OK;
-    app_manager.set_state(CommandState::RUNNING);
+    auto safe=[] {
+        get_app_manager().service_temperature();
+        return !calibration_cancelled && motor->get_status()==VBDriveStatus::NOMINAL;
+    };
+    auto start=[&] {
+        if (!safe() || motor->set_state(true)!=HAL_OK) return false;
+        HAL_Delay(6);
+        return safe() && motor->is_on();
+    };
+    auto stop=[] { return motor->set_state(false)==HAL_OK && !motor->is_on(); };
+    const bool success=[&] {
+        ncv::Table prior, next;
+        if (!stop() || !inductive_sensor.read_table(prior) ||
+            !begin_output_calibration(eeprom,prior)) return false;
+        calibration_data.reset();
+        if (!start() || !motor->calibrate(calibration_data,cyphal_queue_buffer_shared,
+            SHARED_BUFFER_SIZE,report_calibration_progress,safe) || !stop()) return false;
+        motor->apply_calibration(calibration_data);
+        static_assert(sizeof(ncv::Sweep)<=SHARED_BUFFER_SIZE);
+        auto* sweep=new(cyphal_queue_buffer_shared) ncv::Sweep{};
+        if (!start() || !motor->sweep_output(*sweep,&prior,safe) || !stop() ||
+            !sweep->fit(next)) return false;
+        report_calibration_progress(11,10);
+        if (!safe() || !save_rotor(eeprom,calibration_data) || !safe() ||
+            !inductive_sensor.write_table(next)) return false;
+        report_calibration_progress(12,10);
+        sweep=new(cyphal_queue_buffer_shared) ncv::Sweep{};
+        if (!start() || !motor->sweep_output(*sweep,nullptr,safe) ||
+            !stop() || !sweep->verified() || !safe()) return false;
+        return calibration_ready(eeprom,true);
+    }();
+    calibration_data.was_calibrated=success;
+    if (!success) app_manager.set_motor_enabled(false);
+    else report_calibration_progress(13,10);
+    app_manager.set_state(success ? CommandState::RUNNING : CommandState::NOT_CALIBRATED);
     resume_cyphal_after_calibration();
-    return stopped;
+    return success;
 }
 
 void apply_calibration() {
