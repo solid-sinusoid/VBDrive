@@ -280,10 +280,20 @@ static void report_calibration_progress(int done, int total) {
     const bool success=[&] {
         ncv::Table prior, next;
         unsigned legacy=0;
-        if (!stop() || !inductive_sensor.read_table(prior,&legacy) ||
-            !begin_output_calibration(eeprom,prior)) return false;
+        if (!stop()) return false;
+        if (!inductive_sensor.read_table(prior,&legacy)) {
+            serial_send_message("CALIBRATE: NCV read failed\r\n");
+            return false;
+        }
+        if (!begin_output_calibration(eeprom,prior)) {
+            serial_send_message("CALIBRATE: EEPROM staging failed\r\n");
+            return false;
+        }
         if (legacy && (!safe() || (TIM1->BDTR & TIM_BDTR_MOE) ||
-            !inductive_sensor.repair_crc(prior,legacy))) return false;
+            !inductive_sensor.repair_crc(prior,legacy))) {
+            serial_send_message("CALIBRATE: NCV CRC recovery failed\r\n");
+            return false;
+        }
         calibration_data.reset();
         if (!start() || !motor->calibrate(calibration_data,cyphal_queue_buffer_shared,
             SHARED_BUFFER_SIZE,report_calibration_progress,safe) || !stop()) return false;

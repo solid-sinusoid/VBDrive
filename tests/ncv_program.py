@@ -66,7 +66,8 @@ struct Fake {
         }
     }
 } chip;
-struct GpioPin {void reset(){chip.lower=false;} void set(){}};
+bool selected=false;
+struct GpioPin {void reset(){selected=true;chip.lower=false;} void set(){selected=false;}};
 struct SPIMixin {
     SPI_HandleTypeDef* spi=nullptr;
     SPIMixin(SPI_HandleTypeDef*,void(*)()){}
@@ -78,7 +79,7 @@ struct SPIMixin {
     }
 };
 #define LL_GPIO_SetOutputPin(...) chip.reset()
-#define LL_GPIO_ResetOutputPin(...) ((void)0)
+#define LL_GPIO_ResetOutputPin(...) assert(!selected)
 #define LL_SPI_Enable(...) ((void)0)
 void HAL_Delay(unsigned){}
 BODY
@@ -109,7 +110,13 @@ int main(){
             InductiveSensor reboot(e,0,nullptr,{});
             assert(reboot.init() && chip.programs==writes);
             ncv::Table prior{}, next{}, actual{};
+            reboot.update(); // ISR paused between halves of the position frame.
+            assert(selected);
             assert(reboot.read_table(prior) && prior.output(12345)==12345);
+            reboot.update();
+            assert(selected); // Polling resumes with a new frame.
+            reboot.update();
+            assert(!selected);
             uint16_t pos;
             assert(reboot.sample_position(pos) && pos==123);
             next.identity();
