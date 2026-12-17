@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include "calibration_store.hpp"
 
 // Check before ConfigManager or sensor initialization can write any EEPROM byte.
 template<class Storage>
@@ -38,5 +39,6 @@ bool eeprom_layout_safe(Storage& eeprom) {
     }
     // A persisted record is written only after sensor programming succeeded.
     if (sensor_id != InductiveSensor::State::TYPE_ID || sensor[4] != 1) return false;
-    return calibration_id == CalibrationData::TYPE_ID || calibration_id == UINT32_MAX;
+    return calibration_id == CalibrationData::TYPE_ID || calibration_id == residual_type_id ||
+           calibration_id == UINT32_MAX;
 }

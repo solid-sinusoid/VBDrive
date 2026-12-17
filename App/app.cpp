@@ -28,7 +28,6 @@
 #include <voltbro/encoders/ASxxxx/AS5047P.hpp>
 #include <voltbro/motors/bldc/vbdrive/vbdrive.hpp>
 #include "eeprom_guard.hpp"
-#include "calibration_store.hpp"
 #include <voltbro/utils.hpp>
 #include "stm32g4xx_hal_tim.h"
 
@@ -343,9 +342,12 @@ static void report_calibration_progress(int done, int total) {
             !inductive_sensor.write_table(next)) return false;
         report_calibration_progress(12,10);
         sweep=new(cyphal_queue_buffer_shared) ncv::Sweep{};
+        ncv::Residual residual;
         if (!start() || !motor->sweep_output(*sweep,nullptr,safe) ||
-            !stop() || !sweep->verified() || !safe()) return false;
-        return calibration_ready(eeprom,true);
+            !stop() || !sweep->fit_residual(residual) || !safe() ||
+            !save_residual(eeprom,residual) || !safe() || !calibration_ready(eeprom,true)) return false;
+        inductive_sensor.residual=residual;
+        return true;
     }();
     calibration_data.was_calibrated=success;
     if (!success) app_manager.set_motor_enabled(false);
@@ -359,7 +361,7 @@ void apply_calibration() {
     if (calibration_data.type_id == 0) {  // uninitialized, try to read from EEPROM
         HAL_IMPORTANT(eeprom.read<CalibrationData>(&calibration_data, CALIBRATION_PLACEMENT))
     }
-    if (calibration_data.type_id != CalibrationData::TYPE_ID || !calibration_data.was_calibrated) {
+    if (!load_residual(eeprom,calibration_data,inductive_sensor.residual)) {
         auto& app_manager = get_app_manager();
         char warning_message[] = "Motor is not calibrated! Movement forbidden\n\r\0";
         serial_send_message(warning_message);

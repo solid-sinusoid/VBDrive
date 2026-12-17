@@ -34,7 +34,32 @@ static void check_sweep(int gear, int direction) {
     assert(!sweep.fit(result));
 }
 
+static void check_residual() {
+    ncv::Sweep sweep{};
+    ncv::Residual correction{};
+    assert(!sweep.fit_residual(correction));
+    for (int leg=0; leg<2; ++leg) {
+        sweep.travel[leg]=leg ? -65536 : 65536;
+        for (int i=0; i<360; ++i) {
+            int n=leg ? 3 : 1;
+            sweep.count[leg][i]=n;
+            sweep.sum[leg][i]=n*(700+(leg ? 10 : -10)+(i==359 ? 72 : i==90 ? -36 : 0));
+        }
+    }
+    assert(sweep.fit_residual(correction));
+    // Bin 359 contributes 5/36 at zero and 1/36 at 354 degrees.
+    assert(correction.q[0]==0 && correction.q[59]==-8*128);
+    assert(correction.q[15]==-16*128 && correction.q[1]==-10*128);
+    assert(correction.apply(0)==0 && correction.apply(65535)==65535);
+    assert(std::abs(correction.apply(16384)-16368)<.01f);
+    for (int i=1;i<=65535;++i)
+        assert(correction.apply(i)>correction.apply(i-1));
+    sweep.sum[0][90]-=200;
+    assert(!sweep.fit_residual(correction));
+}
+
 int main() {
+    check_residual();
     uint32_t runtime[6]{};
     unsigned request=0;
     ncv::read_runtime(runtime,[&](uint32_t tx) {

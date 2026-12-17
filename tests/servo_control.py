@@ -171,6 +171,8 @@ struct CalibrationData { static constexpr unsigned TYPE_ID=1;unsigned type_id=1;
 struct {CommandState state=CommandState::RUNNING;void set_state(CommandState v){state=v;}} app_manager;
 auto& get_app_manager(){return app_manager;}
 struct {template<class T> int read(T*,unsigned){return 0;}} eeprom;
+struct {int residual;} inductive_sensor;
+bool load_residual(auto&,CalibrationData& data,int&){return data.was_calibrated && data.type_id==1;}
 constexpr unsigned CALIBRATION_PLACEMENT=0x100;
 #define HAL_IMPORTANT(expr) assert((expr)==0);
 void serial_send_message(const char*) {}

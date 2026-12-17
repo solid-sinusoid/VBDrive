@@ -17,13 +17,14 @@ public:
  std::array<uint8_t,32768> bytes{};
  unsigned writes=0;
  bool fail=false;
+ int truncate=-1;
  void wait_until_available(){}
  template<class T> int read(T* out,uint16_t address){
   if(fail || address+sizeof(T)>bytes.size())return 1;
   memcpy(out,bytes.data()+address,sizeof(T));return 0;
  }
  template<class T> int write(T* in,uint16_t address){
-  ++writes;memcpy(bytes.data()+address,in,sizeof(T));return 0;
+  ++writes;memcpy(bytes.data()+address,in,truncate<0 ? sizeof(T) : size_t(truncate));return 0;
  }
 };
 __PRODUCTION_CALIBRATION__
@@ -54,6 +55,9 @@ int main(){
  CalibrationData calibration;calibration.reset();calibration.was_calibrated=true;
  memcpy(e.bytes.data()+0x100,&calibration,sizeof(calibration));
  assert(eeprom_layout_safe(e));
+ ncv::Residual restored{};
+ assert(load_residual(e,calibration,restored) && e.writes==0);
+ for(int i=0;i<65536;++i)assert(restored.apply(i)==i);
  EEPROM copy=e;
  ncv::Table prior{};
  prior.identity();
@@ -62,8 +66,36 @@ int main(){
  assert(!memcmp(copy.bytes.data()+0x2140,&prior,sizeof(prior)));
  calibration.was_calibrated=false;
  assert(save_rotor(copy,calibration) && copy.bytes[0x100]==0);
+ assert(eeprom_layout_safe(copy) && !load_residual(copy,calibration,restored));
+ ncv::Residual fitted{};
+ fitted.q[1]=-255;fitted.q[59]=199;
+ for(int n=0;n<int(sizeof(ResidualRecord));++n){
+  EEPROM torn=copy;torn.truncate=n;
+  assert(!save_residual(torn,fitted) && torn.bytes[0x100]==0);
+ }
+ assert(save_residual(copy,fitted) && copy.bytes[0x100]==0);
  assert(calibration_ready(copy,true) && copy.bytes[0x100]==1);
+ assert(copy.read(&calibration,0x100)==0 && eeprom_layout_safe(copy));
+ assert(load_residual(copy,calibration,restored) && !memcmp(&restored,&fitted,sizeof(fitted)));
+ for(int flag:{2,255}){
+  EEPROM corrupt=copy;corrupt.bytes[0x100]=flag;
+  CalibrationData invalid;
+  assert(!corrupt.read(&invalid,0x100) && !load_residual(corrupt,invalid,restored));
+ }
+ for(int index:{0,1}){
+  EEPROM corrupt=copy;
+  auto invalid=fitted;invalid.q[index]=index ? 30000 : 1;
+  assert(save_residual(corrupt,invalid) && !load_residual(corrupt,calibration,restored));
+ }
+ for(unsigned i=0;i<sizeof(ResidualRecord);++i){
+  EEPROM corrupt=copy;corrupt.bytes[residual_address+i]^=1;
+  assert(!load_residual(corrupt,calibration,restored));
+ }
+ assert(!memcmp(copy.bytes.data()+0x2140,&prior,sizeof(prior)) && copy.bytes[0x2204]==1);
  copy.fail=true;
+ assert(!load_residual(copy,calibration,restored));
+ calibration.type_id=CalibrationData::TYPE_ID;
+ assert(load_residual(copy,calibration,restored) && restored.q[1]==0); // Ignore stale extension.
  assert(!begin_output_calibration(copy,prior));
  before=e.bytes;
  uint32_t wrong=0x89ABCDEF;

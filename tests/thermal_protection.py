@@ -223,7 +223,8 @@ struct CalibrationData {bool was_calibrated=false;void reset(){was_calibrated=fa
 struct EEPROM {unsigned writes=0;template<class T> int write(T*,unsigned){++writes;return 0;}} eeprom;
 bool calibration_cancelled=false;
 int fail_stage=0,stages=0;
-namespace ncv {struct Table{};struct Sweep{bool fit(Table&){return true;}bool verified(){return fail_stage!=4;}};}
+namespace ncv {using Residual=int;struct Table{};struct Sweep{bool fit(Table&){return true;}
+ bool fit_residual(int& out){assert(stages==2);out=42;return fail_stage!=4;}};}
 bool backed=false,repaired=false;
 #include <string_view>
 std::string_view failure;
@@ -233,8 +234,10 @@ auto TIM1=&timer;
 constexpr unsigned TIM_BDTR_MOE=0x8000;
 bool begin_output_calibration(EEPROM&,ncv::Table&){return backed=fail_stage!=7;}
 bool save_rotor(EEPROM&,CalibrationData& d){assert(!d.was_calibrated);return true;}
+bool save_residual(EEPROM&,int value){assert(value==42 && stages==2);return fail_stage!=10;}
 bool calibration_ready(EEPROM& e,bool ready){assert(ready);++e.writes;return true;}
 struct Sensor {
+ int residual=0;
  bool read_table(ncv::Table&,unsigned* legacy=nullptr){if(legacy)*legacy=7;return fail_stage!=9;}
  bool repair_crc(ncv::Table&,unsigned legacy){assert(backed && legacy==7);repaired=true;return fail_stage!=6;}
  bool write_table(ncv::Table&){assert(stages==1);return fail_stage!=2;}
@@ -280,7 +283,7 @@ struct Manager {
 auto& get_app_manager(){return manager;}
 """+function(app,'bool do_calibrate()')+r"""
 int main(){
- for(fail_stage=0;fail_stage<=9;fail_stage++)for(bool was_on:{false,true}){
+ for(fail_stage=0;fail_stage<=10;fail_stage++)for(bool was_on:{false,true}){
   failure={};
   timer.BDTR=fail_stage==8 ? TIM_BDTR_MOE : 0;
   backed=repaired=false;
@@ -291,12 +294,12 @@ int main(){
   eeprom.writes=paused=resumed=discarded=0;manager=Manager{};
   const bool success=do_calibrate();
   assert(success==expected && paused==1 && resumed==1 && discarded==1);
-  assert(repaired==(fail_stage<7));
+  assert(repaired==(fail_stage<7 || fail_stage==10));
   if(fail_stage==9) assert(failure.find("NCV read")!=failure.npos);
   else if(fail_stage==7) assert(failure.find("EEPROM staging")!=failure.npos);
   else if(fail_stage==6 || fail_stage==8) assert(failure.find("CRC recovery")!=failure.npos);
   else assert(failure.empty());
-  assert(eeprom.writes==unsigned(expected) && device.applied==(!trip && fail_stage<6));
+  assert(eeprom.writes==unsigned(expected) && device.applied==(!trip && (fail_stage<6 || fail_stage==10)));
   assert(!device.on && !manager.restore && (!expected || stages==2));
   assert(manager.state==(expected?CommandState::RUNNING:CommandState::NOT_CALIBRATED));
   if(!expected)assert(!manager.restore && !calibration_data.was_calibrated);

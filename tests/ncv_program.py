@@ -121,6 +121,13 @@ int main(){
     assert(std::abs(shaft.get_angle()/TWO_PI*65535.f-60010)<.01f);
     shaft.update(false);
     assert(std::abs(sample(60010)-60010)<.01f);
+    shaft.residual.q[30]=16*128;
+    assert(std::abs(sample(32768)-32784)<.02f);
+    assert(std::abs(sample(32768)-32784)<.02f);
+    chip.position=32768;
+    shaft.update(false);
+    assert(shaft.get_raw_value()==32768 && std::abs(shaft.get_angle()/TWO_PI*65535.f-32784)<.02f);
+    shaft.update(false);
     for(int lost: {-1,7,8,12,13,15,99}){
         chip=Fake{};
         chip.lost=lost;
@@ -150,6 +157,7 @@ int main(){
             assert(reboot.read_table(prior));
             uint16_t pos;
             uint32_t frames[2]{};
+            reboot.residual.q[1]=100*128; // Recalibration must still see the native NCV code.
             assert(reboot.sample_position(pos,frames)==ncv::Position::valid && pos==123);
             assert(frames[1]>>16==123 && (((frames[1]>>12)-(frames[0]>>12))&15)==1);
             chip.status=4;pos=77;
