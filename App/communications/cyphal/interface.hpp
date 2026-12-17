@@ -270,6 +270,9 @@ static void handle_parameter_register(
     const auto& definition = PARAMETER_CATALOG[index];
     response.persistent = definition.is_persistent;
     response._mutable = definition.is_mutable;
+#ifdef VBDRIVE_NCV_PASSIVE
+    response._mutable = definition.id == ParameterId::BOOTLOADER;
+#endif
     if (definition.id == ParameterId::SYNC_MODE && get_motor() && get_motor()->is_on()) response._mutable = false;
 
     if (response._mutable && v_in._tag_ != REGISTER_EMPTY_TAG) {
@@ -381,6 +384,7 @@ void setup_subscriptions() {
     node_info_reader->set_image_crc(firmware_crc64(
         reinterpret_cast<const uint8_t*>(0x08003000U), 0x0801F800U - 0x08003000U));
 
+#ifndef VBDRIVE_NCV_PASSIVE
     servo_sub.create(cyphal_interface, SERVO_PORT + node_id);
     foc_command_sub.create(cyphal_interface, FOC_COMMAND_PORT + node_id);
 
@@ -390,6 +394,7 @@ void setup_subscriptions() {
         foc_command_sub->make_filter(node_id),
         FDCAN_FILTER_TO_RXFIFO1
     ))
+#endif
 
     HAL_IMPORTANT(apply_filter(
         1,
@@ -403,5 +408,7 @@ void setup_subscriptions() {
         node_info_reader->make_filter(node_id)
     ))
 
+#ifndef VBDRIVE_NCV_PASSIVE
     HAL_IMPORTANT(apply_filter(3, &hfdcan1, servo_sub->make_filter(node_id), FDCAN_FILTER_TO_RXFIFO1))
+#endif
 }

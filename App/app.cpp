@@ -104,6 +104,35 @@ using SensorBase = InductiveSensor;
 #endif
 struct DiagnosticSensor : SensorBase {
     using SensorBase::SensorBase;
+#ifdef VBDRIVE_NCV_PASSIVE
+    [[noreturn]] void passive() {
+        // No motor object, bridge initialization, serial dispatch or EEPROM writes.
+        __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&htim1);
+        LL_SPI_Enable(spi->Instance);
+        power_cycle();
+        HAL_IMPORTANT(motor_encoder.init())
+        start_cyphal();
+        set_cyphal_mode(uavcan_node_Mode_1_0_MAINTENANCE);
+        global_allocation_lock=true;
+        CanardTransferID tid=0;
+        uint32_t last=millis_32();
+        for (;;) {
+            cyphal_loop();
+            reboot_to_bootloader_if_requested();
+            const uint32_t now=millis_32();
+            if (now-last<10) continue;
+            last=now;
+            motor_encoder.update_value(); // AS5047P replies lag one request.
+            motor_encoder.update_value();
+            uavcan_primitive_array_Natural16_1_0 msg{};
+            ncv::pack_passive(msg.value.elements,now,motor_encoder.get_value(),
+                (TIM1->BDTR & TIM_BDTR_MOE)!=0,[this](uint32_t tx) { return transfer(tx); });
+            if (!spi_healthy() || !motor_encoder.healthy()) continue;
+            msg.value.count=16;
+            get_interface()->send_msg(&msg,3812,&tid,1000,CanardPriorityLow);
+        }
+    }
+#endif
     [[gnu::cold]] void capture() {
 #ifdef VBDRIVE_NCV_PROBE
         // Do not call motor->init(): its first-use path can program EEPROM.
@@ -352,6 +381,12 @@ void app() {
         while (true) { HAL_Delay(1000); }
     }
     auto& app_manager = get_app_manager();
+#ifdef VBDRIVE_NCV_PASSIVE
+    auto& saved=app_manager.get_committed_config();
+    if (eeprom.read(&saved,CONFIG_PLACEMENT)!=HAL_OK || !saved.are_required_params_set())
+        Error_Handler();
+    inductive_sensor.passive();
+#endif
     app_manager.init();
     start_uart_recv_it();
     auto& config_data = app_manager.get_config();

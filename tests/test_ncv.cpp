@@ -43,6 +43,15 @@ int main() {
         return request++;
     });
     for(unsigned i=0;i<6;++i) assert(runtime[i]==i+1);
+    uint16_t sample[16]{};
+    ncv::pack_passive(sample,0x76543210,1234,false,[](uint32_t) {
+        static unsigned counter=0;
+        return 0x80000000u + counter++ * 0x10001u;
+    });
+    assert(sample[0]==0x3210 && sample[1]==0x7654 && sample[2]==1234 && !sample[3]);
+    for(unsigned i=0;i<6;++i) {
+        assert(sample[4+2*i]==0x8001+i && sample[5+2*i]==i+1);
+    }
     for (int gear : {10,36}) for(int sign : {-1,1}) check_sweep(gear,sign);
     static_assert(ncv::crc_cal == 0xfea6 && ncv::crc_pos1 == 0x2daf);
     uint32_t replies[21]{};

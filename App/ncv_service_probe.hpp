@@ -11,6 +11,20 @@ void read_runtime(volatile uint32_t (&replies)[6], Transfer transfer) {
 }
 
 template<class Transfer>
+void pack_passive(uint16_t* out, uint32_t ms, uint16_t rotor, bool pwm, Transfer transfer) {
+    uint32_t frames[6];
+    read_runtime(frames,transfer);
+    out[0]=ms;
+    out[1]=ms>>16;
+    out[2]=rotor;
+    out[3]=pwm;
+    for (unsigned i=0; i<6; ++i) {
+        out[4+2*i]=frames[i]>>16;
+        out[5+2*i]=frames[i];
+    }
+}
+
+template<class Transfer>
 void probe(uint32_t* replies, Transfer transfer) {
     replies[0] = transfer(frame(0xfb));
     for (unsigned address = 7; address <= 25; ++address)
