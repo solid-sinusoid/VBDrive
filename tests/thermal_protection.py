@@ -317,18 +317,24 @@ struct Motor {
  bool lookup_table=true,stuck=false;
  float raw_rotor_angle=0;
  bool is_on(){return true;}
- bool update_angle(){return true;}
+ unsigned reads=0,steps=0;
+ bool update_angle(){++reads;return true;}
  struct Sensor {
   float position=0;
   ncv::Table table;
-  bool sample_position(uint16_t& code,uint32_t* frames){
+  int invalid=0;
+  bool fault=false;
+  ncv::Position sample_position(uint16_t& code,uint32_t* frames){
+   if(fault)return ncv::Position::fault;
+   if(invalid){--invalid;code=32768;return ncv::Position::unavailable;}
    frames[1]=1234;
    float raw=position+0.07f*std::sin(position);
    code=table.output(uint16_t(int(raw/TWO_PI*65536)));
-   return true;
+   return ncv::Position::valid;
   }
  } inductive_sensor;
  void set_windings_calibration(float a){
+  ++steps;
   if(stuck)return;
   float rotor=a/14;
   raw_rotor_angle=std::fmod(rotor,TWO_PI);
@@ -344,7 +350,9 @@ int main(){
   table.identity();
   ncv::Sweep sw{};
   auto ok=[](){return true;};
+  m.inductive_sensor.invalid=2;
   assert(m.sweep_output(sw,&table,ok));
+  assert(m.steps==72802 && m.reads==72804 && sw.rejected==2);
   assert(sw.frames[1]==1234);
   assert(!sw.verified() && sw.fit(table));
   sw={};
@@ -353,6 +361,12 @@ int main(){
   assert(!m.sweep_output(sw,nullptr,ok) && elapsed<400);
   m.stuck=false;sw={};elapsed=0;
   assert(!m.sweep_output(sw,nullptr,[](){return elapsed<1100;}) && elapsed==1100);
+  m.inductive_sensor.invalid=10;sw={};elapsed=m.steps=m.reads=0;
+  assert(!m.sweep_output(sw,nullptr,ok) && m.reads==4 && m.steps==1 && !sw.started);
+  sw={};elapsed=m.steps=m.reads=0;
+  assert(!m.sweep_output(sw,nullptr,[](){return elapsed<51;}) && m.reads==1);
+  m.inductive_sensor.fault=true;sw={};elapsed=m.steps=m.reads=0;
+  assert(!m.sweep_output(sw,nullptr,ok) && m.reads==1 && !sw.started);
  }
 }
 '''

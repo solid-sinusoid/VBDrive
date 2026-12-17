@@ -28,7 +28,7 @@ struct EEPROM {
 struct Fake {
     uint16_t mem[64]{},ram[64]{};
     int lost=-1, programs=0, flags=0, writes=0;
-    unsigned counter=0, last=0, hi=0;
+    unsigned counter=0, last=0, hi=0, status=0, corrupt=0;
     bool service=false, lower=false, empty_first=false;
     void reset() {
         std::copy_n(mem,64,ram);
@@ -43,7 +43,7 @@ struct Fake {
         bool bad = ram[7]!=0xfea6;
         for(int i:{12,21,30,39}) bad |= ram[i]!=ncv::memory_crc(ram+i+1,i==39?4:8);
         unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : 123;
-        return ncv::frame((value<<8)|((counter&15)<<4)|(last&3));
+        return ncv::frame((value<<8)|((counter&15)<<4)|(last&3)|status)^corrupt;
     }
     void send(unsigned word) {
         if(empty_first && !counter){empty_first=false;return;}
@@ -123,8 +123,15 @@ int main(){
             assert(reboot.read_table(prior));
             uint16_t pos;
             uint32_t frames[2]{};
-            assert(reboot.sample_position(pos,frames) && pos==123);
+            assert(reboot.sample_position(pos,frames)==ncv::Position::valid && pos==123);
             assert(frames[1]>>16==123 && (((frames[1]>>12)-(frames[0]>>12))&15)==1);
+            chip.status=4;pos=77;
+            assert(reboot.sample_position(pos,frames)==ncv::Position::unavailable && pos==77);
+            chip.corrupt=1;
+            assert(reboot.sample_position(pos,frames)==ncv::Position::fault && pos==77);
+            chip.corrupt=0;chip.status=12;
+            assert(reboot.sample_position(pos,frames)==ncv::Position::fault && pos==77);
+            chip.status=0;
             next.identity();
             next.y[7]+=600;
             auto saved=chip;
