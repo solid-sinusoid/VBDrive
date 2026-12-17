@@ -20,13 +20,18 @@ program = r'''
 std::vector<int> events;
 struct FOC {
  virtual void update() { events.push_back(1); }
- void update_sensors() { events.push_back(2); }
+ bool update_sensors() { events.push_back(2); return true; }
+ void stop() { assert(false); }
 };
 uint32_t HAL_GetTick() {return 0;}
-struct Sensor {void update() {events.push_back(4);}};
+struct Sensor {
+ bool tracking=false;
+ void update(bool track) {tracking=track; events.push_back(4);}
+ bool healthy() const {return true;}
+};
 ''' + macro + r'''
 struct Motor : FOC {
- bool _is_on=false, bootstrap=false;
+ bool _is_on=false, bootstrap=false, startup_holding=false;
  Sensor inductive_sensor;
  bool is_bootstrap_charging(uint32_t) {return bootstrap;}
  void force_bootstrap_charge() {events.push_back(3);}
@@ -50,11 +55,19 @@ int main() {
  for (unsigned tick=0; tick<90; ++tick) {
   // Exercise all paths; encoder cadence must continue across transitions.
   motor._is_on=tick%3!=0; motor.bootstrap=tick%3==1;
+  if(tick%9==0) {
+   motor._is_on=tick%27!=0;
+   motor.startup_holding=tick%27==9;
+  }
   events.clear(); motor.update();
-  assert(events[0]==(tick%3==2 ? 1 : 2));
+  assert(events[0]==(motor._is_on && !motor.bootstrap ? 1 : 2));
   unsigned count=tick%3==1 ? 2 : 1;
   if(tick%3==1) assert(events[1]==3);
-  if(tick && tick%9==0) {assert(events.back()==4); ++count;}
+  if(tick && tick%9==0) {
+   assert(events.back()==4);
+   assert(motor.inductive_sensor.tracking==(tick%27==18));
+   ++count;
+  }
   assert(events.size()==count);
  }
 }

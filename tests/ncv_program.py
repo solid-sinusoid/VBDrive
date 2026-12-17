@@ -19,7 +19,6 @@ code = r'''
 using encoder_data = uint16_t;
 constexpr float TWO_PI=6.2831853f, PI_F=TWO_PI/2;
 struct SPI_HandleTypeDef {};
-struct LowPassFilter { LowPassFilter(float){} };
 struct EEPROM {
     bool saved=false;
     template<class T> int read(T* s,int){s->reset();s->was_programmed=saved;return 0;}
@@ -27,7 +26,7 @@ struct EEPROM {
 };
 struct Fake {
     uint16_t mem[64]{},ram[64]{};
-    int lost=-1, programs=0, flags=0, writes=0;
+    int lost=-1, programs=0, flags=0, writes=0, position=123;
     unsigned counter=0, last=0, hi=0, status=0, corrupt=0;
     bool service=false, lower=false, empty_first=false;
     void reset() {
@@ -42,7 +41,7 @@ struct Fake {
         }
         bool bad = ram[7]!=0xfea6;
         for(int i:{12,21,30,39}) bad |= ram[i]!=ncv::memory_crc(ram+i+1,i==39?4:8);
-        unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : 123;
+        unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : position;
         return ncv::frame((value<<8)|((counter&15)<<4)|(last&3)|status)^corrupt;
     }
     void send(unsigned word) {
@@ -94,6 +93,34 @@ struct Repair : J3Repair {
     }
 };
 int main(){
+    EEPROM storage;
+    InductiveSensor shaft(storage,0,nullptr,{});
+    auto sample = [&](int code) {
+        chip.position=uint16_t(code);
+        shaft.update(true);
+        assert(shaft.get_raw_value()==chip.position);
+        float angle=shaft.get_angle();
+        shaft.update(true);
+        assert(shaft.get_angle()==angle);
+        return (angle/TWO_PI+shaft.get_revolutions())*65535.f;
+    };
+    assert(std::abs(sample(64000)-64000)<.01f);
+    for (int i=0;i<200;++i)
+        assert(std::abs(sample(64000+(i%2 ? 5 : -5))-64000)<2.f);
+    for(int dir:{1,-1}) {
+        for(int i=1;i<=200;++i) {
+            int q=(dir==1 ? 64000 : 66000)+dir*i*10;
+            assert(std::abs(sample(q)-q)<(i<80 ? 40.f : 2.f));
+        }
+    }
+    assert(std::abs(sample(60000)-60000)<.01f);
+    assert(std::abs(sample(60000)-60000)<.01f);
+    sample(60005);
+    chip.position=60010;
+    shaft.update(false);
+    assert(std::abs(shaft.get_angle()/TWO_PI*65535.f-60010)<.01f);
+    shaft.update(false);
+    assert(std::abs(sample(60010)-60010)<.01f);
     for(int lost: {-1,7,8,12,13,15,99}){
         chip=Fake{};
         chip.lost=lost;
