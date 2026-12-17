@@ -60,6 +60,7 @@ add_test(NAME calibration_storage COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME calibration_serial COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/parameter_interfaces.py)
 add_test(NAME ncv_program COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ncv_program.py)
 add_test(NAME ncv_pwl COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ncv_pwl.py)
+add_test(NAME position_bench COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/position_bench.py)
 add_test(NAME spi_start_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/spi_start_gate.py)
 add_test(NAME spi_foc_propagation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/spi_foc_propagation.py)
 add_test(NAME tim2_led COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tim2_led.py)
