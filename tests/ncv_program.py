@@ -29,12 +29,13 @@ struct Fake {
     uint16_t mem[64]{},ram[64]{};
     int lost=-1, programs=0, flags=0, writes=0;
     unsigned counter=0, last=0, hi=0;
-    bool service=false, lower=false;
+    bool service=false, lower=false, empty_first=false;
     void reset() {
         std::copy_n(mem,64,ram);
         service=false; lower=false; last=counter=0;
     }
     unsigned reply() {
+        if(empty_first && !counter) return 0;
         if(service && last) {
             if(lost==77) return 0x21f5bb84; // J3 declined entry after operational traffic.
             return (unsigned(ram[last])<<16) | ((counter&15)<<12) | 0x401 | (last<<1);
@@ -45,6 +46,7 @@ struct Fake {
         return ncv::frame((value<<8)|((counter&15)<<4)|(last&3));
     }
     void send(unsigned word) {
+        if(empty_first && !counter){empty_first=false;return;}
         if (!service) {
             if (word==0xfb3e) {assert(counter==0);service=true;++counter;return;}
             assert(ncv::frame(word>>8)==word);
@@ -117,6 +119,8 @@ int main(){
             assert(selected); // Polling resumes with a new frame.
             reboot.update();
             assert(!selected);
+            chip.empty_first=true;
+            assert(reboot.read_table(prior));
             uint16_t pos;
             uint32_t frames[2]{};
             assert(reboot.sample_position(pos,frames) && pos==123);
