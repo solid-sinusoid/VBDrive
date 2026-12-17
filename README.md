@@ -69,12 +69,11 @@ can only reduce the effective current limit. Both Servo saturation and final
 FOC current clipping also enforce `MAX_BOARD_CURRENT = 30 A`, independently of
 the configured rated/user limits.
 
-The application configuration uses type ID `0x44AAAC05` (130 bytes), following
-the 28-byte common block. Incompatible application data resets to defaults;
-there is no migration or automatic restoration. Configure the drive anew and
-recalibrate. Calibration uses independent type `0x89ABCDF0`; incompatible stored
-calibration is rejected. Communication identity/rates in the common block and
-inductive sensor programming remain intact.
+The calibration format is independent of the application configuration.
+Existing `0x89ABCDF0` records retain their original shaft readings. A firmware
+update alone leaves the calibration unchanged. A successful `CALIBRATE` writes
+format `0x89ABCD0F`, which requires the residual table at EEPROM address `0x2180`.
+Older firmware rejects this new format.
 
 | Runtime control | Type | Access | Persistent | Meaning |
 | --- | --- | --- | --- | --- |
@@ -109,16 +108,11 @@ reproduces the ambiguity and separately checks the production filters.
 
 | Name | Type | Default |
 | --- | --- | --- |
-| `sync.mode` | natural32 | 1 |
+| `sync.mode` | natural32 | 0 |
 
-`sync.mode=1` stages targets until RUN; `0` applies the same command.2.0 at the
-next control IRQ. The persistent mode can change only while OFF and resets the
-cycle session. Read-only `sync.version` is natural32 `5`. PREPARE acknowledges
-readiness without changing the target or enabling the bridge. RUN requires an
-explicitly enabled, thermally healthy motor. OFF→ON clears the sync session;
-the client must stage a fresh command after enabling before RUN. RUN watchdog is 50 ms; PREPARE
-watchdog is 250 ms. Watchdog OFF cancels thermal recovery intent. OFF, CONFIG,
-calibration and thermal trips discard pending synchronized commands.
+The drive accepts only `sync.mode=0` for immediate commands. A stored legacy
+value of `1` prevents enable. Writes require the bridge to be off.
+Read-only `sync.version` is natural32 `5`.
 
 State telemetry is one fresh sample every 5 ms, without catch-up bursts. It
 includes position, velocity, output-shaft torque, working current, bus voltage
@@ -142,9 +136,10 @@ automatically migrated. Back up the complete EEPROM and prove the correct calibr
 conversion before planning a transition or rollback. **Do not flash this in-progress
 integration.**
 
-The existing EEPROM records have no whole-record checksum. Matching type IDs and
-range checks cannot detect arbitrary bit damage or prove physical calibration
-validity; preserving an unknown image is not the same as validating a known one.
+The residual record contains 60 signed 16-bit offsets and a 16-bit CRC.
+Each offset uses units of 1/128 of an NCV code. The CRC covers only the offsets.
+At startup, a missing or invalid required table blocks motion. The rotor record
+and configuration have no whole-record checksum.
 
 GetInfo `software_image_crc` contains CRC-64/ECMA-182 computed at startup from the
 entire application Flash range `[0x08003000, 0x0801F800)`, including erased bytes and
@@ -426,18 +421,22 @@ does not change driver enable, CONFIG contents or logging. Use `is_on:0` to disa
 TEST, do_vel, do_ang, do_free and BOOT are removed. Use `bootloader:1` instead of
 BOOT; it schedules a reboot without saving staged settings. `bootloader:0` does
 not cancel an accepted request. The bool register is identical in Cyphal.
-Calibration is an isolated blocking procedure: no commands, including STOP,
-queries or bootloader requests, are processed until it finishes. Serial input
-received during calibration is discarded, not executed afterwards. Cyphal is
-paused, its TX/RX allocations are released, and its arena is temporarily used by
-calibration. The arena and transport resume before FINISH without an MCU reset;
-frames pending at the calibration boundary are discarded.
-`CALIBRATE OK` acknowledges acceptance. `CALIBRATE 1/10 DONE` through
-`CALIBRATE 10/10 DONE` are emitted after the ten movement stages;
-`CALIBRATE FINISH` follows successful EEPROM save and
-application of the result. Wait for FINISH before sending another command.
-Thermal protection can abort calibration; Serial commands cannot cancel it. If the driver is off, CALIBRATE enables it
-for the calibration motion and disables it again after completion.
+**`CALIBRATE` energizes the motor. The unloaded shaft must turn freely in both
+directions.** Each of the two shaft sweeps commands 364 degrees out and back.
+The drive pauses Cyphal and reuses its memory during calibration. Any serial
+input except CR and LF requests cancellation. Thermal protection remains active.
+
+`CALIBRATE OK` acknowledges the request. Stages 1 through 10 calibrate the rotor.
+Stage 11 fits the 15 hardware knots. Stage 12 writes and checks the NCV table.
+Stage 13 uses the verification sweep to fit the residual error every 6 degrees.
+The drive reads back the residual record before marking the calibration ready.
+`CALIBRATE FINISH` reports success with the bridge off. A failed calibration
+blocks movement. Once the drive invalidates the previous calibration, a power
+cycle cannot restore it.
+
+For each fresh shaft reading, the drive interpolates between adjacent offsets
+before unwrapping and filtering the angle. Both ends of the turn have zero
+offset. Diagnostics and subsequent sweeps use the original NCV codes.
 
 Logging is disabled when leaving RUNNING and does not restart automatically.
 Its format uses the position, velocity and torque fields of `voltbro.foc.State`,
