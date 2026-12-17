@@ -30,6 +30,7 @@ __PRODUCTION_CALIBRATION__
 static_assert(offsetof(CalibrationData,type_id)==8 && sizeof(CalibrationData)==8204);
 struct InductiveSensor {struct State {static constexpr uint32_t TYPE_ID=0xAAAAAA99;};};
 #include "eeprom_guard.hpp"
+#include "calibration_store.hpp"
 EEPROM eeprom;
 bool warned=false;
 void serial_send_message(const char*){warned=true;}
@@ -53,6 +54,17 @@ int main(){
  CalibrationData calibration;calibration.reset();calibration.was_calibrated=true;
  memcpy(e.bytes.data()+0x100,&calibration,sizeof(calibration));
  assert(eeprom_layout_safe(e));
+ EEPROM copy=e;
+ ncv::Table prior{};
+ prior.identity();
+ assert(begin_output_calibration(copy,prior));
+ assert(copy.bytes[0x100]==0 && eeprom_layout_safe(copy));
+ assert(!memcmp(copy.bytes.data()+0x2140,&prior,sizeof(prior)));
+ calibration.was_calibrated=false;
+ assert(save_rotor(copy,calibration) && copy.bytes[0x100]==0);
+ assert(calibration_ready(copy,true) && copy.bytes[0x100]==1);
+ copy.fail=true;
+ assert(!begin_output_calibration(copy,prior));
  before=e.bytes;
  uint32_t wrong=0x89ABCDEF;
  memcpy(e.bytes.data()+0x100+offsetof(CalibrationData,type_id),&wrong,4);

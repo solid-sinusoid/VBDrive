@@ -12,7 +12,7 @@ code = r'''
 #include <cstdint>
 #include <cmath>
 #include <algorithm>
-#include "ncv_snapshot.hpp"
+#include "ncv_pwl.hpp"
 #define HAL_OK 0
 #define HAL_IMPORTANT(x) assert((x)==0);
 #define FORCE_INLINE inline
@@ -39,7 +39,8 @@ struct Fake {
             if(lost==77) return 0x21f5bb84; // J3 declined entry after operational traffic.
             return (unsigned(ram[last])<<16) | ((counter&15)<<12) | 0x401 | (last<<1);
         }
-        bool bad = ram[7]!=0xfea6 || ram[12]!=0x2daf;
+        bool bad = ram[7]!=0xfea6;
+        for(int i:{12,21,30,39}) bad |= ram[i]!=ncv::memory_crc(ram+i+1,i==39?4:8);
         unsigned value = last&1 ? ram[last>>2] : last==32 ? flags | (bad ? 0x8000 : 0) : 123;
         return ncv::frame((value<<8)|((counter&15)<<4)|(last&3));
     }
@@ -107,6 +108,24 @@ int main(){
             int writes=chip.programs;
             InductiveSensor reboot(e,0,nullptr,{});
             assert(reboot.init() && chip.programs==writes);
+            ncv::Table prior{}, next{}, actual{};
+            assert(reboot.read_table(prior) && prior.output(12345)==12345);
+            next.identity();
+            next.y[7]+=600;
+            auto saved=chip;
+            for(int drop : {12,19,21,27,30,36,39,43,77}) {
+                chip=saved;
+                chip.lost=drop;
+                assert(!reboot.write_table(next));
+            }
+            chip=saved;
+            assert(reboot.write_table(next));
+            assert(chip.mem[13]==0 && chip.mem[28]==next.y[7] && chip.mem[43]==65535);
+            assert(reboot.read_table(actual) && actual.y[7]==next.y[7]);
+            int done=chip.programs;
+            assert(reboot.write_table(actual) && chip.programs==done);
+            next.y[1]=0;
+            assert(!reboot.write_table(next) && chip.programs==done);
         }else assert(!ok && !e.saved && !sensor.healthy());
     }
     for(int fault : {0, 7, 12, 9, 22, 77, 99}){
