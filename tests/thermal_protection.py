@@ -321,7 +321,8 @@ struct Motor {
  struct Sensor {
   float position=0;
   ncv::Table table;
-  bool sample_position(uint16_t& code){
+  bool sample_position(uint16_t& code,uint32_t* frames){
+   frames[1]=1234;
    float raw=position+0.07f*std::sin(position);
    code=table.output(uint16_t(int(raw/TWO_PI*65536)));
    return true;
@@ -344,6 +345,7 @@ int main(){
   ncv::Sweep sw{};
   auto ok=[](){return true;};
   assert(m.sweep_output(sw,&table,ok));
+  assert(sw.frames[1]==1234);
   assert(!sw.verified() && sw.fit(table));
   sw={};
   assert(m.sweep_output(sw,nullptr,ok) && sw.verified());

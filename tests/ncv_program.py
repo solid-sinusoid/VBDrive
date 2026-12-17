@@ -118,7 +118,9 @@ int main(){
             reboot.update();
             assert(!selected);
             uint16_t pos;
-            assert(reboot.sample_position(pos) && pos==123);
+            uint32_t frames[2]{};
+            assert(reboot.sample_position(pos,frames) && pos==123);
+            assert(frames[1]>>16==123 && (((frames[1]>>12)-(frames[0]>>12))&15)==1);
             next.identity();
             next.y[7]+=600;
             auto saved=chip;
