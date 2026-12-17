@@ -63,12 +63,8 @@ int main() {
   assert(events[0]==(motor._is_on && !motor.bootstrap ? 1 : 2));
   unsigned count=tick%3==1 ? 2 : 1;
   if(tick%3==1) assert(events[1]==3);
-  if(tick && tick%9==0) {
-   assert(events.back()==4);
-   assert(motor.inductive_sensor.tracking==(tick%27==18));
-   ++count;
-  }
-  assert(events.size()==count);
+  assert(events.size()==count+1 && events.back()==4);
+  assert(motor.inductive_sensor.tracking==(motor._is_on && !motor.startup_holding));
  }
 }
 '''

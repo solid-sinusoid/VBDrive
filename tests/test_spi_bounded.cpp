@@ -11,6 +11,8 @@ void fault() { ++faults; }
 struct TestSPI : SPIMixin {
     explicit TestSPI(SPI_HandleTypeDef* spi) : SPIMixin(spi, fault) {}
     using SPIMixin::spi_transmit_command_receive;
+    using SPIMixin::spi_begin_command;
+    using SPIMixin::spi_receive_response;
     using SPIMixin::spi_transmit_receive_buffer8;
     using SPIMixin::spi_transmit_only;
 };
@@ -22,7 +24,10 @@ int main(int argc, char** argv) {
     TestSPI spi{&handle};
     uint16_t value = 0xbeef;
     if (scenario == "normal") {
+        peripheral.status = TXE;
+        assert(spi.spi_begin_command(1) && faults==0);
         peripheral.status = TXE | RXNE;
+        assert(spi.spi_receive_response(value) && value==0x1234);
         assert(spi.spi_transmit_command_receive(1, value));
         assert(value == 0x1234 && faults == 0);
         return 0;

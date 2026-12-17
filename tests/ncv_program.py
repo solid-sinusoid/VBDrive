@@ -73,6 +73,9 @@ struct SPIMixin {
     SPI_HandleTypeDef* spi=nullptr;
     SPIMixin(SPI_HandleTypeDef*,void(*)()){}
     bool spi_healthy() const {return true;}
+    uint16_t pending=0;
+    bool spi_begin_command(uint16_t tx){return spi_transmit_command_receive(tx,pending);}
+    bool spi_receive_response(uint16_t& rx){rx=pending;return true;}
     bool spi_transmit_command_receive(uint16_t tx,uint16_t& rx) {
         if(!chip.lower){chip.hi=tx;rx=chip.reply()>>16;chip.lower=true;}
         else {rx=chip.reply();chip.send((chip.hi<<16)|tx);}
@@ -97,10 +100,14 @@ int main(){
     InductiveSensor shaft(storage,0,nullptr,{});
     auto sample = [&](int code) {
         chip.position=uint16_t(code);
+        auto old=shaft.get_raw_value();
+        for(int i=0;i<9;++i)shaft.update(true);
+        assert(selected && shaft.get_raw_value()==old);
         shaft.update(true);
         assert(shaft.get_raw_value()==chip.position);
         float angle=shaft.get_angle();
-        shaft.update(true);
+        for(int i=0;i<8;++i)shaft.update(true);
+        assert(!selected);
         assert(shaft.get_angle()==angle);
         return (angle/TWO_PI+shaft.get_revolutions())*65535.f;
     };
@@ -117,17 +124,17 @@ int main(){
     assert(std::abs(sample(60000)-60000)<.01f);
     sample(60005);
     chip.position=60010;
-    shaft.update(false);
+    for(int i=0;i<10;++i)shaft.update(false);
     assert(std::abs(shaft.get_angle()/TWO_PI*65535.f-60010)<.01f);
-    shaft.update(false);
+    for(int i=0;i<8;++i)shaft.update(false);
     assert(std::abs(sample(60010)-60010)<.01f);
     shaft.residual.q[30]=16*128;
     assert(std::abs(sample(32768)-32784)<.02f);
     assert(std::abs(sample(32768)-32784)<.02f);
     chip.position=32768;
-    shaft.update(false);
+    for(int i=0;i<10;++i)shaft.update(false);
     assert(shaft.get_raw_value()==32768 && std::abs(shaft.get_angle()/TWO_PI*65535.f-32784)<.02f);
-    shaft.update(false);
+    for(int i=0;i<8;++i)shaft.update(false);
     for(int lost: {-1,7,8,12,13,15,99}){
         chip=Fake{};
         chip.lost=lost;
@@ -146,12 +153,12 @@ int main(){
             InductiveSensor reboot(e,0,nullptr,{});
             assert(reboot.init() && chip.programs==writes);
             ncv::Table prior{}, next{}, actual{};
-            reboot.update(); // ISR paused between halves of the position frame.
+            for(int i=0;i<9;++i)reboot.update(); // Calibration with a pending SPI read.
             assert(selected);
             assert(reboot.read_table(prior) && prior.output(12345)==12345);
-            reboot.update();
+            for(int i=0;i<9;++i)reboot.update();
             assert(selected); // Polling resumes with a new frame.
-            reboot.update();
+            for(int i=0;i<9;++i)reboot.update();
             assert(!selected);
             chip.empty_first=true;
             assert(reboot.read_table(prior));
