@@ -141,6 +141,27 @@ int main(){
         EEPROM e{true};
         Repair sensor(e,0,nullptr,{});
         assert(sensor.init());
+        auto original=chip;
+        ncv::Table prior;
+        assert(!sensor.read_table(prior));
+        unsigned repair=0;
+        bool recognized=sensor.read_table(prior,&repair);
+        assert(recognized==(fault!=9 && fault!=22 && fault!=99));
+        assert(chip.writes==0);
+        if(recognized){
+            assert(repair==7 && prior.output(12345)==12345);
+            assert(sensor.repair_crc(prior,repair)==(fault==0));
+            if(fault==12){
+                chip.lost=-1;
+                assert(sensor.read_table(prior,&repair) && repair==12);
+                assert(sensor.repair_crc(prior,repair) && chip.writes==3);
+            }
+            if(fault==0 || fault==12){
+                assert(sensor.read_table(prior,&repair) && !repair);
+                assert(sensor.read_table(prior));
+            }
+        }
+        chip=original;
         ncv::Snapshot data;
         assert(!sensor.run(data,true) && !sensor.run(data,false,true) && chip.writes==0);
         assert(data.error==0xff01);
