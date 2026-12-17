@@ -2,8 +2,40 @@
 #include "../App/ncv_service_probe.hpp"
 #include <cassert>
 #include <initializer_list>
+#include <cmath>
+#include "../Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/ncv_pwl.hpp"
+
+static void check_sweep(int gear, int direction) {
+    ncv::Sweep sweep{};
+    ncv::Table prior{}, result{};
+    prior.identity();
+    for (int pass=0; pass<2; ++pass) {
+        sweep = {};
+        for (int leg=0; leg<2; ++leg) {
+            for (int i=0; i<=3700; ++i) {
+                double raw = 312. + direction * (leg ? 3700-i : i)*.1;
+                double actual = raw + 5*std::sin(raw*3.14159265/180);
+                auto code = uint16_t(std::lround(raw*65536/360));
+                assert(sweep.add(leg, prior.input(prior.output(code)),
+                      uint16_t(std::lround(actual*gear*65536/360)),gear));
+                if (i==1800) assert(!sweep.complete(leg));
+            }
+            assert(sweep.complete(leg));
+        }
+        assert(sweep.fit(result));
+        assert(result.valid());
+        assert(std::abs(int(result.output(16384))-17294)<50);
+        assert(std::abs(int(result.output(49152))-48242)<50);
+        prior=result;
+    }
+    sweep={};
+    assert(sweep.add(0,0,0,gear));
+    assert(!sweep.add(0,1,30000,gear));
+    assert(!sweep.fit(result));
+}
 
 int main() {
+    for (int gear : {10,36}) for(int sign : {-1,1}) check_sweep(gear,sign);
     static_assert(ncv::crc_cal == 0xfea6 && ncv::crc_pos1 == 0x2daf);
     uint32_t replies[21]{};
     unsigned sent = 0;
