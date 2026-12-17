@@ -3,6 +3,14 @@
 
 namespace ncv {
 template<class Transfer>
+void read_runtime(volatile uint32_t (&replies)[6], Transfer transfer) {
+    // Position, fault flags, receiver and oscillator amplitudes, scale, gain.
+    constexpr uint8_t address[]={8,1,4,5,10,0};
+    transfer(frame(0));
+    for (unsigned i=0; i<6; ++i) replies[i]=transfer(frame(address[i]<<2));
+}
+
+template<class Transfer>
 void probe(uint32_t* replies, Transfer transfer) {
     replies[0] = transfer(frame(0xfb));
     for (unsigned address = 7; address <= 25; ++address)

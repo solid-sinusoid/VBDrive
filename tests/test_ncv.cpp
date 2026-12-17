@@ -35,6 +35,14 @@ static void check_sweep(int gear, int direction) {
 }
 
 int main() {
+    uint32_t runtime[6]{};
+    unsigned request=0;
+    ncv::read_runtime(runtime,[&](uint32_t tx) {
+        constexpr unsigned addresses[]={0,8,1,4,5,10,0};
+        assert(tx==ncv::frame(addresses[request]<<2));
+        return request++;
+    });
+    for(unsigned i=0;i<6;++i) assert(runtime[i]==i+1);
     for (int gear : {10,36}) for(int sign : {-1,1}) check_sweep(gear,sign);
     static_assert(ncv::crc_cal == 0xfea6 && ncv::crc_pos1 == 0x2daf);
     uint32_t replies[21]{};

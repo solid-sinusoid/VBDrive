@@ -95,9 +95,7 @@ static void sensor_spi_fault() {
 // correct elec_offset will be set by apply_calibration
 AS5047P motor_encoder(GpioPin(SPI1_CS0_GPIO_Port, SPI1_CS0_Pin), &hspi1, false, 0, sensor_spi_fault);
 #ifdef VBDRIVE_NCV_DIAGNOSTICS
-#ifdef VBDRIVE_NCV_PROBE
 #include "ncv_service_probe.hpp"
-#endif
 #ifdef VBDRIVE_NCV_REPAIR_J3
 #include "ncv_j3_repair.hpp"
 using SensorBase = J3Repair;
@@ -131,6 +129,15 @@ struct DiagnosticSensor : SensorBase {
         }
         HAL_Delay(20);
         if (!snapshot(ncv_snapshot)) spi_fault_latched.store(true);
+#ifndef VBDRIVE_NCV_REPAIR_J3
+        if (spi_healthy() && !(TIM1->BDTR & TIM_BDTR_MOE)) {
+            static volatile uint32_t runtime_samples[8][6];
+            for (auto& sample:runtime_samples) {
+                ncv::read_runtime(sample,[this](uint32_t tx) { return transfer(tx); });
+                HAL_Delay(100);
+            }
+        }
+#endif
 #ifdef VBDRIVE_NCV_REPAIR_J3
         if (spi_healthy())
             repair(ncv_snapshot, reinterpret_cast<const volatile uint32_t*>(UID_BASE),
